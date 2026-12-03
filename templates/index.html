@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>空間／物品預約借用模組</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      max-width: 980px;
+      margin: 24px auto;
+      padding: 0 16px;
+      color: #222;
+      background-color: #fafafa;
+    }
+    section {
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 16px 20px;
+      margin-bottom: 18px;
+    }
+    h2 {
+      margin-top: 0;
+      font-size: 18px;
+    }
+    label {
+      margin-right: 12px;
+    }
+    button {
+      margin-left: 6px;
+      padding: 4px 10px;
+      cursor: pointer;
+    }
+    ul {
+      padding-left: 20px;
+    }
+    li {
+      margin-bottom: 8px;
+      line-height: 1.5;
+    }
+    .error-msg {
+      color: #c62828;
+      margin-top: 8px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <h1>空間／物品預約借用模組</h1>
+
+  <section>
+    <h2>1. 選教室看本週借用</h2>
+    <label for="roomSelect">空間：</label>
+    <select id="roomSelect" onchange="loadAll()"></select>
+    <ul id="weekList"></ul>
+  </section>
+
+  <section>
+    <h2>2. 登記借用（可選多項物品）</h2>
+    <form onsubmit="addBooking(event)">
+      <label>日期：<input type="date" id="bDate" required /></label>
+      <label>開始：<input type="time" id="sTime" value="09:00" required /></label>
+      <label>結束：<input type="time" id="eTime" value="11:00" required /></label>
+      <br /><br />
+      <span>物品：</span>
+      <label><input type="checkbox" name="item" value="鑰匙" checked /> 鑰匙</label>
+      <label><input type="checkbox" name="item" value="投影筆" /> 投影筆</label>
+      <label><input type="checkbox" name="item" value="筆電" /> 筆電</label>
+      <br /><br />
+      <button type="submit">送出申請</button>
+    </form>
+    <div id="formError" class="error-msg"></div>
+  </section>
+
+  <section>
+    <h2>3. 借用紀錄、審核與領還</h2>
+    <ul id="historyList"></ul>
+  </section>
+
+  <script>
+    document.getElementById("bDate").value = new Date().toISOString().slice(0, 10);
+
+    function escapeHtml(text) {
+      const div = document.createElement("div");
+      div.textContent = text ?? "";
+      return div.innerHTML;
+    }
+
+    async function init() {
+      try {
+        const res = await fetch("/api/rooms");
+        if (!res.ok) throw new Error("無法載入空間清單");
+        const rooms = await res.json();
+        const select = document.getElementById("roomSelect");
+        select.innerHTML = rooms
+          .map(r => `<option value="${escapeHtml(r.room_code)}">${escapeHtml(r.room_code)} ${escapeHtml(r.name)}</option>`)
+          .join("");
+        await loadAll();
+      } catch (err) {
+        document.getElementById("weekList").innerHTML = `<li class="error-msg">${escapeHtml(err.message)}</li>`;
+      }
+    }
+
+    async function loadAll() {
+      const room = document.getElementById("roomSelect").value;
+      if (!room) return;
+
+      const weekRes = await fetch(`/api/week?room_code=${encodeURIComponent(room)}`);
+      const week = weekRes.ok ? await weekRes.json() : [];
+      document.getElementById("weekList").innerHTML =
+        week.length
+          ? week.map(w =>
+              `<li>${escapeHtml(w.booking_date)} ${escapeHtml((w.start_time || "").slice(0, 5))}-${escapeHtml((w.end_time || "").slice(0, 5))}｜${escapeHtml(w.user_name)}｜<b>${escapeHtml(w.status)}</b></li>`
+            ).join("")
+          : "<li>本週無借用</li>";
+
+      const listRes = await fetch("/api/bookings");
+      const list = listRes.ok ? await listRes.json() : [];
+      document.getElementById("historyList").innerHTML =
+        list.length
+          ? list.map(b => {
+              const itemsText = Array.isArray(b.items) && b.items.length ? b.items.join("、") : "無";
+              const commentHtml = b.review_comment ? `（意見：${escapeHtml(b.review_comment)}）` : "";
+              let actionsHtml = "";
+              if (b.status === "pending") {
+                actionsHtml = `<button onclick="review(${Number(b.id)}, true)">核准</button><button onclick="review(${Number(b.id)}, false)">退件</button>`;
+              } else if (b.status === "approved") {
+                actionsHtml = `<button onclick="handover(${Number(b.id)}, 'borrow')">註記借出</button>`;
+              } else if (b.status === "borrowed") {
+                actionsHtml = `<button onclick="handover(${Number(b.id)}, 'return')">確認歸還</button>`;
+              }
+              return `
+                <li>
+                  #${Number(b.id)} [${escapeHtml(b.room_code)}] ${escapeHtml(b.booking_date)} ${escapeHtml((b.start_time || "").slice(0, 5))}-${escapeHtml((b.end_time || "").slice(0, 5))}
+                  ｜物品：${escapeHtml(itemsText)}｜狀態：<b>${escapeHtml(b.status)}</b>
+                  ${commentHtml}
+                  ${actionsHtml}
+                </li>`;
+            }).join("")
+          : "<li>目前尚無借用紀錄</li>";
+    }
+
+    async function addBooking(e) {
+      e.preventDefault();
+      const errBox = document.getElementById("formError");
+      errBox.textContent = "";
+
+      const items = [...document.querySelectorAll('input[name="item"]:checked')].map(i => i.value);
+      const res = await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          room_code: document.getElementById("roomSelect").value,
+          user_id: 1,
+          booking_date: document.getElementById("bDate").value,
+          start_time: document.getElementById("sTime").value,
+          end_time: document.getElementById("eTime").value,
+          items
+        })
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        errBox.textContent = errData.detail || "預約送出失敗";
+        return;
+      }
+      await loadAll();
+    }
+
+    async function review(id, approved) {
+      const comment = prompt("審核意見（可空白）：") ?? "";
+      const res = await fetch(`/api/bookings/${id}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approved, comment })
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert(errData.detail || "審核操作失敗");
+        return;
+      }
+      await loadAll();
+    }
+
+    async function handover(id, action) {
+      const res = await fetch(`/api/bookings/${id}/${action}`, { method: "POST" });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert(errData.detail || "領還操作失敗");
+        return;
+      }
+      await loadAll();
+    }
+
+    init();
+  </script>
+</body>
+</html>
