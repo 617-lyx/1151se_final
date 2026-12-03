@@ -1,18 +1,28 @@
 import os
+from pathlib import Path
 from datetime import date, time, timedelta
 from typing import List, Optional
 import psycopg2
 from psycopg2.extras import RealDictCursor
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-# 請將下方的 password 改成你本機 PostgreSQL 的 postgres 密碼
-DB_URL = os.getenv("DATABASE_URL", "postgresql://postgres:Ray980997@localhost:5432/se_project_db")
+# 自動讀取專案根目錄的 .env 檔案
+load_dotenv()
+
+DB_URL = os.getenv("DATABASE_URL")
+if not DB_URL:
+    raise RuntimeError("找不到 DATABASE_URL，請確認專案根目錄已建立 .env 檔案")
 
 app = FastAPI(title="管院空間/物品預約借用模組")
-templates = Jinja2Templates(directory="templates")
+
+# 自動偵測 templates 資料夾位置（支援放在 app/ 內或專案最外層）
+BASE_DIR = Path(__file__).resolve().parent
+TEMPLATE_DIR = BASE_DIR / "templates" if (BASE_DIR / "templates").exists() else BASE_DIR.parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 
 
 def get_conn():
@@ -108,6 +118,14 @@ def create_booking(data: BookingIn):
 def review_booking(booking_id: int, data: ReviewIn):
     status = "approved" if data.approved else "rejected"
     with get_conn() as conn, conn.cursor() as cur:
+        # 防呆：僅允許審核 pending 狀態的預約
+        cur.execute("SELECT status FROM bookings WHERE id = %s", (booking_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "找不到該筆預約")
+        if row["status"] != "pending":
+            raise HTTPException(400, "僅可審核待審核（pending）狀態的申請")
+
         cur.execute(
             "UPDATE bookings SET status = %s, review_comment = %s WHERE id = %s",
             (status, data.comment, booking_id),
@@ -119,8 +137,20 @@ def review_booking(booking_id: int, data: ReviewIn):
 def handover(booking_id: int, action: str):
     if action not in ("borrow", "return"):
         raise HTTPException(400, "無效操作")
-    status = "borrowed" if action == "borrow" else "returned"
+
     with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT status FROM bookings WHERE id = %s", (booking_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "找不到該筆預約")
+
+        # 防呆：確認狀態順序正確（approved -> borrowed -> returned）
+        if action == "borrow" and row["status"] != "approved":
+            raise HTTPException(400, "僅已核准（approved）的預約可註記借出")
+        if action == "return" and row["status"] != "borrowed":
+            raise HTTPException(400, "僅借出中（borrowed）的預約可確認歸還")
+
+        status = "borrowed" if action == "borrow" else "returned"
         cur.execute("UPDATE bookings SET status = %s WHERE id = %s", (status, booking_id))
         return {"id": booking_id, "status": status}
 
