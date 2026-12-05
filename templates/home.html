@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>管院空間與教學資源整合系統</title>
+    <style>
+        body {
+            font-family: "Microsoft JhengHei", sans-serif;
+            background-color: #f4f6f9;
+            margin: 0;
+            padding: 40px 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 { color: #2c3e50; margin-bottom: 10px; }
+        p.subtitle { color: #666; margin-bottom: 40px; }
+        .card-container {
+            display: flex;
+            gap: 24px;
+            flex-wrap: wrap;
+            justify-content: center;
+            max-width: 1000px;
+        }
+        .card {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+            padding: 30px 24px;
+            width: 260px;
+            text-align: center;
+            transition: transform 0.2s;
+        }
+        .card:hover { transform: translateY(-5px); }
+        .card h2 { color: #34495e; font-size: 1.3rem; margin-top: 0; }
+        .card p { color: #7f8c8d; font-size: 0.95rem; line-height: 1.5; min-height: 45px; }
+        .btn {
+            display: inline-block;
+            margin-top: 15px;
+            padding: 10px 24px;
+            background-color: #2563eb;
+            color: white;
+            text-decoration: none;
+            border-radius: 6px;
+            font-weight: bold;
+        }
+        .btn:hover { background-color: #1d4ed8; }
+    </style>
+</head>
+<body>
+    <h1>管院空間與教學資源整合系統</h1>
+    <p class="subtitle">請選擇您要使用的功能模組</p>
+
+    <div class="card-container">
+        <!-- 模組一 -->
+        <div class="card">
+            <h2>空間資訊與查詢</h2>
+            <p>瀏覽各教室設備、容量規格與空間環境導覽。</p>
+            <a href="/spaces" class="btn">進入模組一</a>
+        </div>
+
+        <!-- 模組二（你的模組） -->
+        <div class="card">
+            <h2>空間與物品預約借用</h2>
+            <p>線上申請教室時段與教學器材借用，查詢審核進度。</p>
+            <a href="/booking" class="btn">進入模組二</a>
+        </div>
+
+        <!-- 模組三 -->
+        <div class="card">
+            <h2>課程排課與管理</h2>
+            <p>教師志願排課登記與學期教室課表查詢。</p>
+            <a href="/schedule" class="btn">進入模組三</a>
+        </div>
+    </div>
+</body>
+</html>

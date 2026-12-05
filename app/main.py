@@ -43,9 +43,24 @@ class ReviewIn(BaseModel):
     comment: str = ""
 
 
+# 1. 系統總首頁（入口導覽頁）
 @app.get("/", response_class=HTMLResponse)
-def index(request: Request):
-    return templates.TemplateResponse(request=request, name="index.html")
+def home(request: Request):
+    return templates.TemplateResponse(request=request, name="home.html")
+
+# 2. 模組二：空間與物品預約借用頁面
+@app.get("/booking", response_class=HTMLResponse)
+def booking_page(request: Request):
+    return templates.TemplateResponse(request=request, name="booking.html")
+
+# 3. 預留給隊友整合的頁面路由（等組員合并程式碼時放進來）
+# @app.get("/spaces", response_class=HTMLResponse)
+# def spaces_page(request: Request):
+#     return templates.TemplateResponse(request=request, name="spaces.html")
+#
+# @app.get("/schedule", response_class=HTMLResponse)
+# def schedule_page(request: Request):
+#     return templates.TemplateResponse(request=request, name="schedule.html")
 
 
 @app.get("/api/rooms")
