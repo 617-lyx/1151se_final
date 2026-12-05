@@ -5,10 +5,11 @@ from typing import List, Optional
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, Request, Form
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from starlette.middleware.sessions import SessionMiddleware
 
 # 自動讀取專案根目錄的 .env 檔案
 load_dotenv()
@@ -18,6 +19,12 @@ if not DB_URL:
     raise RuntimeError("找不到 DATABASE_URL，請確認專案根目錄已建立 .env 檔案")
 
 app = FastAPI(title="管院空間/物品預約借用模組")
+
+# 啟用 Session（讓登入狀態可以跨首頁與三個模組共享）
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=os.getenv("SESSION_SECRET_KEY", "ncnu-ibs-secret-key-2026")
+)
 
 # 自動偵測 templates 資料夾位置（支援放在 app/ 內或專案最外層）
 BASE_DIR = Path(__file__).resolve().parent
@@ -43,24 +50,76 @@ class ReviewIn(BaseModel):
     comment: str = ""
 
 
-# 1. 系統總首頁（入口導覽頁）
+# 1. 系統總首頁（入口導覽頁，包含登入狀態顯示）
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    return templates.TemplateResponse(request=request, name="home.html")
+    current_user = request.session.get("user")
+    return templates.TemplateResponse(
+        request=request,
+        name="home.html",
+        context={"user": current_user}
+    )
 
-# 2. 模組二：空間與物品預約借用頁面
+
+# 登入處理：將帳號與身分寫入 Neon 的 users 表，並存入 Session
+@app.post("/login")
+def login(
+    request: Request,
+    username: str = Form(...),
+    role: str = Form("user")
+):
+    username = username.strip()
+    if not username:
+        return RedirectResponse(url="/", status_code=303)
+
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO users (name, role)
+            VALUES (%s, %s)
+            ON CONFLICT (name) DO UPDATE SET role = EXCLUDED.role
+            RETURNING id, name, role
+            """,
+            (username, role),
+        )
+        user_record = cur.fetchone()
+
+    request.session["user"] = {
+        "id": user_record["id"],
+        "name": user_record["name"],
+        "role": user_record["role"],
+    }
+    return RedirectResponse(url="/", status_code=303)
+
+
+# 登出處理：清除 Session 並導回首頁
+@app.post("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse(url="/", status_code=303)
+
+
+# 2. 模組二：空間與物品預約借用頁面（同時傳入目前登入者資訊供前端使用）
 @app.get("/booking", response_class=HTMLResponse)
 def booking_page(request: Request):
-    return templates.TemplateResponse(request=request, name="booking.html")
+    current_user = request.session.get("user")
+    return templates.TemplateResponse(
+        request=request,
+        name="booking.html",
+        context={"user": current_user}
+    )
 
-# 3. 預留給隊友整合的頁面路由（等組員合并程式碼時放進來）
+
+# 3. 預留給隊友整合的頁面路由（等組員合併程式碼時放進來）
 # @app.get("/spaces", response_class=HTMLResponse)
 # def spaces_page(request: Request):
-#     return templates.TemplateResponse(request=request, name="spaces.html")
+#     current_user = request.session.get("user")
+#     return templates.TemplateResponse(request=request, name="spaces.html", context={"user": current_user})
 #
 # @app.get("/schedule", response_class=HTMLResponse)
 # def schedule_page(request: Request):
-#     return templates.TemplateResponse(request=request, name="schedule.html")
+#     current_user = request.session.get("user")
+#     return templates.TemplateResponse(request=request, name="schedule.html", context={"user": current_user})
 
 
 @app.get("/api/rooms")
