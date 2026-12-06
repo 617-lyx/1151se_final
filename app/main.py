@@ -111,10 +111,7 @@ def booking_page(request: Request):
 
 
 # 3. 預留給隊友整合的頁面路由（等組員合併程式碼時放進來）
-# @app.get("/spaces", response_class=HTMLResponse)
-# def spaces_page(request: Request):
-#     current_user = request.session.get("user")
-#     return templates.TemplateResponse(request=request, name="spaces.html", context={"user": current_user})
+# 模組一（管院空間查詢）的路由在 app/spaces.py，已於檔案最下方 include_router
 #
 # @app.get("/schedule", response_class=HTMLResponse)
 # def schedule_page(request: Request):
@@ -245,3 +242,20 @@ def list_bookings():
             """
         )
         return cur.fetchall()
+
+# ===== 模組一：管院空間查詢 =====
+try:
+    from app import spaces as spaces_module   # 在專案根目錄執行 uvicorn app.main:app
+except ImportError:
+    import spaces as spaces_module            # 在 app/ 資料夾內執行 uvicorn main:app
+
+app.include_router(spaces_module.router)
+
+
+@app.on_event("startup")
+def init_spaces_module():
+    # 自動替 rooms 表補上模組一需要的欄位（可重複執行，不影響既有資料）
+    try:
+        spaces_module.ensure_schema()
+    except Exception as e:
+        print(f"[模組一] 資料表初始化失敗：{e}")
