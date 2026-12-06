@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>模組一｜管院空間查詢</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.css">
+<script src="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Microsoft JhengHei", "PingFang TC", sans-serif;
+    background: #f4f6f9; margin: 0; padding: 24px 20px 60px; color: #1f2937;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .topbar {
+    background: white; padding: 14px 24px; border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.06);
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+  }
+  .topbar a.back { color: #2563eb; text-decoration: none; font-weight: bold; }
+  .topbar h1 { font-size: 1.3rem; margin: 0; color: #2c3e50; }
+  .badge { background: #e0f2fe; color: #0369a1; padding: 4px 10px; border-radius: 999px; font-size: .85rem; font-weight: bold; }
+  .badge.guest { background: #f1f5f9; color: #64748b; }
+
+  .btn { padding: 8px 16px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: .92rem; font-family: inherit; }
+  .btn-primary { background: #2563eb; color: white; }
+  .btn-primary:hover { background: #1d4ed8; }
+  .btn-green { background: #16a34a; color: white; }
+  .btn-green:hover { background: #15803d; }
+  .btn-red { background: #ef4444; color: white; }
+  .btn-red:hover { background: #dc2626; }
+  .btn-ghost { background: #e2e8f0; color: #334155; }
+  .btn-ghost:hover { background: #cbd5e1; }
+  a.btn { text-decoration: none; display: inline-block; }
+
+  .tabs { display: flex; gap: 8px; margin: 22px 0 14px; }
+  .tab { padding: 9px 20px; border-radius: 8px; background: white; border: 1px solid #e2e8f0; cursor: pointer; font-weight: bold; color: #475569; font-family: inherit; font-size: .95rem; }
+  .tab.active { background: #2563eb; color: white; border-color: #2563eb; }
+
+  .filters {
+    background: white; padding: 16px 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.06);
+    display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end;
+  }
+  .filters label { display: flex; flex-direction: column; font-size: .82rem; color: #64748b; gap: 4px; }
+  .filters select, .filters input,
+  .form-grid input, .form-grid select, .form-grid textarea {
+    padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: .95rem; font-family: inherit; min-width: 130px;
+  }
+  .count { margin: 14px 2px 10px; color: #64748b; font-size: .9rem; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+  .card {
+    background: white; border-radius: 10px; padding: 16px 18px; box-shadow: 0 2px 8px rgba(0,0,0,.06);
+    cursor: pointer; transition: transform .15s, box-shadow .15s; border-top: 4px solid #2563eb;
+  }
+  .card:hover { transform: translateY(-3px); box-shadow: 0 6px 16px rgba(0,0,0,.1); }
+  .card .code { font-size: 1.25rem; font-weight: bold; color: #1e3a8a; }
+  .card .type { color: #334155; margin: 4px 0 10px; }
+  .tags { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag { font-size: .78rem; padding: 3px 8px; border-radius: 999px; background: #f1f5f9; color: #475569; }
+  .tag.pano { background: #fef3c7; color: #92400e; }
+
+  .map-panel { background: white; border-radius: 10px; padding: 16px 20px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+  .floor-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
+  .floor-btn { padding: 6px 14px; border-radius: 6px; border: 1px solid #cbd5e1; background: white; cursor: pointer; font-weight: bold; font-family: inherit; }
+  .floor-btn.active { background: #1e3a8a; color: white; border-color: #1e3a8a; }
+  svg.floor { width: 100%; height: auto; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; }
+  svg.floor .room { cursor: pointer; }
+  svg.floor .room rect { transition: fill .15s; }
+  svg.floor .room:hover rect { fill: #bfdbfe; }
+  .map-note { font-size: .82rem; color: #94a3b8; margin-top: 8px; }
+
+  .modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: none; align-items: flex-start; justify-content: center; padding: 30px 12px; overflow-y: auto; z-index: 50; }
+  .modal-bg.show { display: flex; }
+  .modal { background: white; border-radius: 12px; width: 100%; max-width: 900px; padding: 22px 26px; position: relative; }
+  .modal h2 { margin: 0 0 4px; color: #1e3a8a; }
+  .modal .close { position: absolute; right: 16px; top: 12px; border: none; background: none; font-size: 1.6rem; cursor: pointer; color: #64748b; }
+  .detail-grid { display: grid; grid-template-columns: 1fr 1.6fr; gap: 20px; margin-top: 14px; }
+  @media (max-width: 760px) { .detail-grid { grid-template-columns: 1fr; } }
+  table.info { width: 100%; border-collapse: collapse; font-size: .93rem; }
+  table.info th { text-align: left; color: #64748b; font-weight: normal; padding: 6px 8px 6px 0; width: 82px; vertical-align: top; }
+  table.info td { padding: 6px 0; white-space: pre-wrap; }
+  #pano { width: 100%; height: 360px; border-radius: 8px; overflow: hidden; background: #0f172a; }
+  .pano-note { font-size: .8rem; color: #b45309; margin-top: 6px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin-top: 14px; }
+  .form-grid label { display: flex; flex-direction: column; font-size: .85rem; color: #475569; gap: 4px; }
+  .form-grid .full { grid-column: 1 / -1; }
+  @media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
+  .hint { font-size: .8rem; color: #94a3b8; }
+  .msg { margin-top: 10px; font-size: .9rem; }
+  .msg.err { color: #dc2626; } .msg.ok { color: #16a34a; }
+  .empty { text-align: center; color: #94a3b8; padding: 40px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
+      <a class="back" href="/">← 回首頁</a>
+      <h1>🏫 管院空間查詢</h1>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      {% if user %}
+        <span>{{ user.name }}</span>
+        <span class="badge">{{ '管理員' if user.role == 'admin' else ('教師' if user.role == 'teacher' else '一般使用者') }}</span>
+        {% if user.role == 'admin' %}
+          <button class="btn btn-green" onclick="openEdit(null)">＋ 新增空間</button>
+        {% endif %}
+      {% else %}
+        <span class="badge guest">訪客瀏覽（免登入）</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-view="list" onclick="switchView('list')">📋 空間列表</button>
+    <button class="tab" data-view="map" onclick="switchView('map')">🗺️ 平面圖</button>
+  </div>
+
+  <div class="filters">
+    <label>大樓<select id="fBuilding" onchange="onBuildingChange()"><option value="">全部</option></select></label>
+    <label>樓層<select id="fFloor" onchange="render()"><option value="">全部</option></select></label>
+    <label>類型<select id="fType" onchange="render()"><option value="">全部</option></select></label>
+    <label>容納人數至少<input id="fCap" type="number" min="0" placeholder="例如 50" oninput="render()"></label>
+    <label>關鍵字<input id="fQ" placeholder="編號、名稱、設備…" oninput="render()"></label>
+    <button class="btn btn-ghost" onclick="resetFilters()">清除條件</button>
+  </div>
+
+  <div id="listView">
+    <div class="count" id="count"></div>
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <div id="mapView" style="display:none;margin-top:14px">
+    <div class="map-panel">
+      <div class="floor-btns" id="floorBtns"></div>
+      <svg class="floor" id="floorSvg" viewBox="0 0 1000 600"></svg>
+      <div class="map-note">※ 平面圖為示意圖，教室位置由管理員於「編輯」中點選平面圖調整。符合篩選條件的空間以藍色標示，點選可查看詳細資訊。</div>
+    </div>
+  </div>
+</div>
+
+<!-- 空間詳細資訊 -->
+<div class="modal-bg" id="detailModal" onclick="if(event.target===this)closeDetail()">
+  <div class="modal">
+    <button class="close" onclick="closeDetail()">×</button>
+    <h2 id="dTitle"></h2>
+    <div id="dSub" style="color:#64748b"></div>
+    <div class="detail-grid">
+      <div>
+        <table class="info" id="dInfo"></table>
+        <div style="margin-top:12px;font-size:.85rem;color:#64748b">位置</div>
+        <svg class="floor" id="dMap" viewBox="0 0 1000 600"></svg>
+      </div>
+      <div>
+        <div id="pano"></div>
+        <div class="pano-note" id="panoNote"></div>
+      </div>
+    </div>
+    <div class="actions" id="dActions"></div>
+  </div>
+</div>
+
+<!-- 新增／編輯空間（管理員） -->
+<div class="modal-bg" id="editModal" onclick="if(event.target===this)closeEdit()">
+  <div class="modal">
+    <button class="close" onclick="closeEdit()">×</button>
+    <h2 id="eTitle">新增空間</h2>
+    <div class="form-grid">
+      <label>空間編號 *<input id="eCode" maxlength="30" placeholder="例如 管457"></label>
+      <label>類型 *<input id="eType" list="typeList" maxlength="50" placeholder="例如 一般教室"></label>
+      <label>大樓<input id="eBuilding" list="buildingList" maxlength="30" placeholder="例如 管理學院"></label>
+      <label>樓層<input id="eFloor" maxlength="10" placeholder="例如 4、B1" oninput="drawEditMap()"></label>
+      <label>容納人數<input id="eCap" type="number" min="0" max="5000"></label>
+      <label>顯示名稱<input id="eName" disabled><span class="hint">由「類型＋人數」自動產生，模組二借用頁面會顯示這個名稱</span></label>
+      <label class="full">設備<textarea id="eEquip" rows="2" placeholder="例如 投影機、麥克風、電腦、白板"></textarea></label>
+      <label class="full">說明<textarea id="eDesc" rows="2" placeholder="其他補充說明"></textarea></label>
+      <div class="full">
+        <div style="font-size:.85rem;color:#475569;margin-bottom:4px">平面圖位置（點一下平面圖設定位置，紅色為此空間）</div>
+        <svg class="floor" id="eMap" viewBox="0 0 1000 600" style="cursor:crosshair"></svg>
+      </div>
+      <div class="full" id="panoBox">
+        <div style="font-size:.85rem;color:#475569;margin-bottom:4px">360 全景照片</div>
+        <div id="panoStatus" class="hint"></div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px">
+          <input type="file" id="ePano" accept="image/jpeg,image/png">
+          <button class="btn btn-primary" onclick="uploadPano()">上傳</button>
+          <button class="btn btn-ghost" id="btnDelPano" onclick="deletePano()">移除全景照片</button>
+        </div>
+        <div class="hint">請上傳 2:1 的等距長方投影（equirectangular）照片，手機的「全景／360 相片」或 Google 街景 App 拍攝即可。超過 4096px 寬會自動縮小。</div>
+      </div>
+    </div>
+    <div class="msg" id="eMsg"></div>
+    <div class="actions">
+      <button class="btn btn-green" onclick="saveSpace()">儲存</button>
+      <button class="btn btn-ghost" onclick="closeEdit()">取消</button>
+    </div>
+  </div>
+</div>
+
+<datalist id="typeList"></datalist>
+<datalist id="buildingList"></datalist>
+
+<script>
+const IS_ADMIN = {{ ((user and user.role == 'admin') or false) | tojson }};
+const SVG_NS = "http://www.w3.org/2000/svg";
+let META = { buildings: [], floors: {}, types: [] };
+let ROOMS = [];
+let currentView = "list";
+let mapFloor = null;       // { building, floor }
+let viewer = null;         // pannellum viewer
+let editing = null;        // 正在編輯的 room（新增時為 null）
+let editPos = null;        // { x, y }
+
+const $ = id => document.getElementById(id);
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function floorLabel(f) { return f == null ? "—" : (String(f).startsWith("B") ? f : f + "F"); }
+function floorSortKey(f) { return String(f).startsWith("B") ? "0" + f : "1" + f; }
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  let body = null;
+  try { body = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error((body && body.detail) || `錯誤 ${res.status}`);
+  return body;
+}
+
+// ---------------- 載入資料 ----------------
+async function loadAll() {
+  [META, ROOMS] = await Promise.all([api("/api/spaces/meta"), api("/api/spaces")]);
+  fillSelect($("fBuilding"), META.buildings);
+  fillSelect($("fType"), META.types);
+  $("typeList").innerHTML = META.types.map(t => `<option value="${esc(t)}">`).join("");
+  $("buildingList").innerHTML = META.buildings.map(b => `<option value="${esc(b)}">`).join("");
+  onBuildingChange(true);
+  if (!mapFloor || !ROOMS.some(r => r.building === mapFloor.building && r.floor === mapFloor.floor)) {
+    const first = ROOMS.find(r => r.floor);
+    mapFloor = first ? { building: first.building, floor: first.floor } : null;
+  }
+  render();
+}
+
+function fillSelect(sel, values) {
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">全部</option>' + values.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  if (values.includes(keep)) sel.value = keep;
+}
+
+function onBuildingChange(silent) {
+  const b = $("fBuilding").value;
+  const floors = b ? (META.floors[b] || []) : [...new Set(Object.values(META.floors).flat())].sort((a, c) => floorSortKey(a).localeCompare(floorSortKey(c)));
+  const keep = $("fFloor").value;
+  $("fFloor").innerHTML = '<option value="">全部</option>' + floors.map(f => `<option value="${esc(f)}">${esc(floorLabel(f))}</option>`).join("");
+  if (floors.includes(keep)) $("fFloor").value = keep;
+  if (b && META.floors[b] && META.floors[b].length) {
+    const f = $("fFloor").value || META.floors[b][0];
+    mapFloor = { building: b, floor: f };
+  }
+  if (!silent) render();
+}
+
+function resetFilters() {
+  ["fBuilding", "fFloor", "fType", "fCap", "fQ"].forEach(id => $(id).value = "");
+  onBuildingChange();
+}
+
+function matches(r) {
+  const b = $("fBuilding").value, f = $("fFloor").value, t = $("fType").value;
+  const cap = parseInt($("fCap").value, 10), q = $("fQ").value.trim().toLowerCase();
+  if (b && r.building !== b) return false;
+  if (f && r.floor !== f) return false;
+  if (t && r.room_type !== t) return false;
+  if (cap && !(r.capacity >= cap)) return false;
+  if (q && ![r.room_code, r.name, r.equipment, r.description].some(v => (v || "").toLowerCase().includes(q))) return false;
+  return true;
+}
+
+// ---------------- 畫面 ----------------
+function switchView(v) {
+  currentView = v;
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === v));
+  $("listView").style.display = v === "list" ? "" : "none";
+  $("mapView").style.display = v === "map" ? "" : "none";
+  render();
+}
+
+function render() {
+  const f = $("fFloor").value, b = $("fBuilding").value;
+  if (f) {
+    const room = ROOMS.find(r => r.floor === f && (!b || r.building === b));
+    if (room) mapFloor = { building: room.building, floor: f };
+  }
+  if (currentView === "list") renderList(); else renderMap();
+}
+
+function renderList() {
+  const list = ROOMS.filter(matches);
+  $("count").textContent = `共 ${list.length} 個空間`;
+  if (!list.length) { $("grid").innerHTML = '<div class="empty">沒有符合條件的空間</div>'; return; }
+  $("grid").innerHTML = list.map(r => `
+    <div class="card" onclick="openDetail(${r.id})">
+      <div class="code">${esc(r.room_code)}</div>
+      <div class="type">${esc(r.room_type || r.name)}</div>
+      <div class="tags">
+        <span class="tag">${esc(r.building || "—")} ${esc(floorLabel(r.floor))}</span>
+        ${r.capacity ? `<span class="tag">👥 ${r.capacity} 人</span>` : ""}
+        ${r.has_panorama ? '<span class="tag pano">360° 實景</span>' : ""}
+      </div>
+    </div>`).join("");
+}
+
+function renderMap() {
+  // 樓層按鈕：依大樓分組
+  const groups = {};
+  ROOMS.forEach(r => { if (r.floor) (groups[r.building] ||= new Set()).add(r.floor); });
+  $("floorBtns").innerHTML = Object.keys(groups).sort((a, c) => (a !== "管理學院") - (c !== "管理學院") || a.localeCompare(c)).map(b => `
+    <span style="font-weight:bold;color:#475569;margin-left:6px">${esc(b)}</span>
+    ${[...groups[b]].sort((a, c) => floorSortKey(a).localeCompare(floorSortKey(c))).map(f => `
+      <button class="floor-btn ${mapFloor && mapFloor.building === b && mapFloor.floor === f ? "active" : ""}"
+        onclick='mapFloor={building:${JSON.stringify(b)},floor:${JSON.stringify(f)}};renderMap()'>${esc(floorLabel(f))}</button>`).join("")}
+  `).join("");
+  if (!mapFloor) { $("floorSvg").innerHTML = ""; return; }
+  drawFloor($("floorSvg"), mapFloor.building, mapFloor.floor, {
+    highlight: r => matches(r),
+    onClick: r => openDetail(r.id),
+  });
+}
+
+// 畫一層樓的平面示意圖
+function drawFloor(svg, building, floor, opt = {}) {
+  const rooms = ROOMS.filter(r => r.building === building && r.floor === floor && (!opt.exclude || r.id !== opt.exclude));
+  const extra = opt.extra ? [opt.extra] : [];
+  const all = rooms.concat(extra).filter(r => r.map_x != null);
+  const perRow = Math.max(1, Math.ceil(all.length / 2));
+  const w = Math.max(70, Math.min(150, 880 / perRow - 12)), h = 110;
+  let s = `
+    <rect x="20" y="20" width="960" height="560" rx="10" fill="#fff" stroke="#94a3b8" stroke-width="3"/>
+    <rect x="20" y="270" width="960" height="60" fill="#e2e8f0"/>
+    <text x="500" y="306" text-anchor="middle" fill="#94a3b8" font-size="18" letter-spacing="8">走　廊</text>
+    <rect x="30" y="275" width="50" height="50" fill="#cbd5e1"/><text x="55" y="305" text-anchor="middle" font-size="13" fill="#475569">樓梯</text>
+    <rect x="920" y="275" width="50" height="50" fill="#cbd5e1"/><text x="945" y="305" text-anchor="middle" font-size="13" fill="#475569">樓梯</text>
+    <text x="40" y="52" font-size="20" font-weight="bold" fill="#1e3a8a">${esc(building)} ${esc(floorLabel(floor))}</text>
+    <g transform="translate(940,55)"><path d="M0,-22 L8,4 L0,-2 L-8,4 Z" fill="#475569"/><text y="22" text-anchor="middle" font-size="13" fill="#475569">N</text></g>`;
+  svg.innerHTML = s;
+  all.forEach(r => {
+    const isExtra = opt.extra && r === opt.extra;
+    const hl = isExtra || (opt.highlight ? opt.highlight(r) : false) || (opt.focus === r.id);
+    const g = document.createElementNS(SVG_NS, "g");
+    g.setAttribute("class", opt.onClick ? "room" : "");
+    const fill = isExtra || opt.focus === r.id ? "#fecaca" : (hl ? "#dbeafe" : "#f1f5f9");
+    const stroke = isExtra || opt.focus === r.id ? "#dc2626" : (hl ? "#2563eb" : "#cbd5e1");
+    const label = (r.room_type || r.name || "");
+    const short = label.length > Math.floor(w / 14) ? label.slice(0, Math.max(2, Math.floor(w / 14) - 1)) + "…" : label;
+    g.innerHTML = `
+      <rect x="${r.map_x - w / 2}" y="${r.map_y - h / 2}" width="${w}" height="${h}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
+      <text x="${r.map_x}" y="${r.map_y - 8}" text-anchor="middle" font-size="17" font-weight="bold" fill="${hl ? "#1e3a8a" : "#94a3b8"}">${esc(r.room_code)}</text>
+      <text x="${r.map_x}" y="${r.map_y + 14}" text-anchor="middle" font-size="12" fill="${hl ? "#334155" : "#94a3b8"}">${esc(short)}</text>
+      ${r.capacity ? `<text x="${r.map_x}" y="${r.map_y + 32}" text-anchor="middle" font-size="12" fill="#64748b">${r.capacity} 人</text>` : ""}`;
+    if (opt.onClick) g.addEventListener("click", () => opt.onClick(r));
+    svg.appendChild(g);
+  });
+  if (!all.length) {
+    svg.insertAdjacentHTML("beforeend", '<text x="500" y="170" text-anchor="middle" fill="#94a3b8" font-size="18">此樓層尚無空間</text>');
+  }
+}
+
+// ---------------- 詳細資訊 ----------------
+function openDetail(id) {
+  const r = ROOMS.find(x => x.id === id);
+  if (!r) return;
+  $("dTitle").textContent = r.room_code;
+  $("dSub").textContent = r.name;
+  const rows = [
+    ["大樓", r.building], ["樓層", floorLabel(r.floor)], ["類型", r.room_type],
+    ["容納人數", r.capacity ? r.capacity + " 人" : null], ["設備", r.equipment], ["說明", r.description],
+  ];
+  $("dInfo").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v || "—")}</td></tr>`).join("");
+  if (r.floor) drawFloor($("dMap"), r.building, r.floor, { focus: r.id });
+  else $("dMap").innerHTML = "";
+
+  let actions = `<a class="btn btn-primary" href="/booking?room=${encodeURIComponent(r.room_code)}">📅 預約借用此空間</a>`;
+  if (IS_ADMIN) {
+    actions += `<button class="btn btn-ghost" onclick="closeDetail();openEdit(${r.id})">✏️ 編輯</button>
+                <button class="btn btn-red" onclick="deleteSpace(${r.id})">🗑️ 刪除</button>`;
+  }
+  $("dActions").innerHTML = actions;
+  $("detailModal").classList.add("show");
+
+  const url = r.has_panorama ? `/api/spaces/${r.id}/panorama?t=${Date.now()}` : "/spaces/sample-panorama.jpg";
+  $("panoNote").textContent = r.has_panorama ? "拖曳畫面可 360° 環顧，滾輪縮放" : "※ 此空間尚未上傳實景照片，目前顯示的是示範全景";
+  if (viewer) { viewer.destroy(); viewer = null; }
+  viewer = pannellum.viewer("pano", {
+    type: "equirectangular", panorama: url, autoLoad: true, hfov: 100,
+    showFullscreenCtrl: true, autoRotate: -2,
+    strings: { loadingLabel: "載入中…", loadButtonLabel: "點擊載入全景", genericWebGLError: "您的瀏覽器不支援 WebGL" },
+  });
+}
+
+function closeDetail() {
+  $("detailModal").classList.remove("show");
+  if (viewer) { viewer.destroy(); viewer = null; }
+}
+
+async function deleteSpace(id) {
+  const r = ROOMS.find(x => x.id === id);
+  if (!confirm(`確定要刪除「${r.room_code}」？此動作無法復原。`)) return;
+  try {
+    await api(`/api/spaces/${id}`, { method: "DELETE" });
+    closeDetail();
+    await loadAll();
+  } catch (e) { alert(e.message); }
+}
+
+// ---------------- 新增／編輯（管理員） ----------------
+function openEdit(id) {
+  editing = id ? ROOMS.find(x => x.id === id) : null;
+  const r = editing || {};
+  $("eTitle").textContent = editing ? `編輯空間：${r.room_code}` : "新增空間";
+  $("eCode").value = r.room_code || "";
+  $("eType").value = r.room_type || "";
+  $("eBuilding").value = r.building || (mapFloor ? mapFloor.building : "管理學院");
+  $("eFloor").value = r.floor || "";
+  $("eCap").value = r.capacity ?? "";
+  $("eEquip").value = r.equipment || "";
+  $("eDesc").value = r.description || "";
+  editPos = r.map_x != null ? { x: r.map_x, y: r.map_y } : null;
+  $("eMsg").textContent = ""; $("eMsg").className = "msg";
+  $("ePano").value = "";
+  updatePanoBox();
+  updateName();
+  drawEditMap();
+  $("editModal").classList.add("show");
+}
+
+function closeEdit() { $("editModal").classList.remove("show"); }
+
+function updateName() {
+  const t = $("eType").value.trim(), c = $("eCap").value;
+  $("eName").value = t ? (c ? `${t} (${c}人)` : t) : "";
+}
+["eType", "eCap"].forEach(id => $(id).addEventListener("input", updateName));
+$("eBuilding").addEventListener("input", drawEditMap);
+$("eCode").addEventListener("input", drawEditMap);
+
+function updatePanoBox() {
+  if (!editing) {
+    $("panoStatus").textContent = "請先儲存空間資料，再上傳全景照片";
+    $("ePano").disabled = true; $("btnDelPano").style.display = "none";
+    return;
+  }
+  $("ePano").disabled = false;
+  $("panoStatus").textContent = editing.has_panorama ? "✅ 已上傳實景全景照片（重新上傳會覆蓋）" : "尚未上傳，目前顯示示範全景";
+  $("btnDelPano").style.display = editing.has_panorama ? "" : "none";
+}
+
+function drawEditMap() {
+  const b = $("eBuilding").value.trim(), f = $("eFloor").value.trim();
+  const svg = $("eMap");
+  const me = editPos ? { id: -1, room_code: $("eCode").value || "新空間", room_type: $("eType").value, map_x: editPos.x, map_y: editPos.y } : null;
+  drawFloor(svg, b, f, { exclude: editing && editing.id, extra: me });
+}
+
+$("eMap").addEventListener("click", e => {
+  const svg = $("eMap");
+  const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  editPos = { x: Math.round(Math.min(960, Math.max(40, p.x))), y: Math.round(Math.min(560, Math.max(40, p.y))) };
+  drawEditMap();
+});
+
+function showMsg(text, ok) { $("eMsg").textContent = text; $("eMsg").className = "msg " + (ok ? "ok" : "err"); }
+
+async function saveSpace() {
+  updateName();
+  const cap = $("eCap").value === "" ? null : parseInt($("eCap").value, 10);
+  const body = {
+    room_code: $("eCode").value.trim(),
+    name: $("eName").value.trim(),
+    room_type: $("eType").value.trim() || null,
+    building: $("eBuilding").value.trim() || null,
+    floor: $("eFloor").value.trim() || null,
+    capacity: cap,
+    equipment: $("eEquip").value.trim() || null,
+    description: $("eDesc").value.trim() || null,
+    map_x: editPos ? editPos.x : null,
+    map_y: editPos ? editPos.y : null,
+  };
+  if (!body.room_code || !body.room_type) return showMsg("請填寫空間編號與類型");
+  try {
+    if (editing) {
+      await api(`/api/spaces/${editing.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      await loadAll();
+      editing = ROOMS.find(x => x.id === editing.id);
+      showMsg("已儲存", true);
+    } else {
+      const res = await api("/api/spaces", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      await loadAll();
+      editing = ROOMS.find(x => x.id === res.id);
+      $("eTitle").textContent = `編輯空間：${editing.room_code}`;
+      showMsg("已新增，現在可以上傳 360 全景照片", true);
+    }
+    updatePanoBox();
+  } catch (e) { showMsg(e.message); }
+}
+
+async function uploadPano() {
+  const file = $("ePano").files[0];
+  if (!editing) return;
+  if (!file) return showMsg("請先選擇照片檔案");
+  const fd = new FormData(); fd.append("file", file);
+  showMsg("上傳中…", true);
+  try {
+    const res = await api(`/api/spaces/${editing.id}/panorama`, { method: "POST", body: fd });
+    await loadAll();
+    editing = ROOMS.find(x => x.id === editing.id);
+    updatePanoBox();
+    $("ePano").value = "";
+    showMsg(res.warning || "全景照片上傳成功", !res.warning);
+  } catch (e) { showMsg(e.message); }
+}
+
+async function deletePano() {
+  if (!editing || !confirm("確定要移除這個空間的全景照片？")) return;
+  try {
+    await api(`/api/spaces/${editing.id}/panorama`, { method: "DELETE" });
+    await loadAll();
+    editing = ROOMS.find(x => x.id === editing.id);
+    updatePanoBox();
+    showMsg("已移除全景照片", true);
+  } catch (e) { showMsg(e.message); }
+}
+
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeDetail(); closeEdit(); } });
+loadAll().catch(e => { $("grid").innerHTML = `<div class="empty">載入失敗：${esc(e.message)}</div>`; });
+</script>
+</body>
+</html>
