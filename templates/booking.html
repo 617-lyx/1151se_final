@@ -456,8 +456,9 @@
   </div>
 
   <script>
-    // 自動帶入首頁登入者的 user_id（若未登入則預設為 1）
+    // 自動帶入首頁登入者的 user_id 與是否為管理員（admin）
     const CURRENT_USER_ID = {{ user.id if user else 1 }};
+    const IS_ADMIN = {{ 'true' if user and user.role == 'admin' else 'false' }};
 
     document.getElementById("bDate").value = new Date().toISOString().slice(0, 10);
 
@@ -530,16 +531,20 @@
                 : "";
 
               let actionsHtml = `<span style="color:#94a3b8; font-size:0.85rem;">—</span>`;
-              if (b.status === "pending") {
-                actionsHtml = `
-                  <button class="btn btn-sm btn-approve" onclick="review(${Number(b.id)}, true)">核准</button>
-                  <button class="btn btn-sm btn-reject" onclick="review(${Number(b.id)}, false)">退件</button>`;
-              } else if (b.status === "approved") {
-                actionsHtml = `
-                  <button class="btn btn-sm btn-borrow" onclick="handover(${Number(b.id)}, 'borrow')">註記借出</button>`;
-              } else if (b.status === "borrowed") {
-                actionsHtml = `
-                  <button class="btn btn-sm btn-return" onclick="handover(${Number(b.id)}, 'return')">確認歸還</button>`;
+              if (IS_ADMIN) {
+                if (b.status === "pending") {
+                  actionsHtml = `
+                    <button class="btn btn-sm btn-approve" onclick="review(${Number(b.id)}, true)">核准</button>
+                    <button class="btn btn-sm btn-reject" onclick="review(${Number(b.id)}, false)">退件</button>`;
+                } else if (b.status === "approved") {
+                  actionsHtml = `
+                    <button class="btn btn-sm btn-borrow" onclick="handover(${Number(b.id)}, 'borrow')">註記借出</button>`;
+                } else if (b.status === "borrowed") {
+                  actionsHtml = `
+                    <button class="btn btn-sm btn-return" onclick="handover(${Number(b.id)}, 'return')">確認歸還</button>`;
+                }
+              } else if (b.status === "pending") {
+                actionsHtml = `<span style="color:#94a3b8; font-size:0.83rem;">等待管理員審核</span>`;
               }
 
               return `
