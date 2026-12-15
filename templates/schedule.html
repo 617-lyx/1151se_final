@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>志願排課模組</title>
+  <!-- 週日曆：FullCalendar v6（CDN） -->
+  <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
   <style>
     :root {
       --bg-color: #f4f6f9;
@@ -265,6 +267,27 @@
     .auto-result .bad { color: #b91c1c; }
     .link-btn { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.82rem; }
 
+    /* 週課表 */
+    .cal-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+    .cal-nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .cal-title { margin-left: 10px; font-size: 1.05rem; color: #0f172a; }
+    .cal-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.82rem; color: var(--text-muted); margin-bottom: 10px; }
+    .cal-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .lg { display: inline-block; width: 14px; height: 14px; border-radius: 3px; }
+    .lg-assigned { background: #2563eb; }
+    .lg-pending { background: #cbd5e1; }
+    .lg-unassignable { background: #e2e8f0; border: 2px dashed #ef4444; }
+    #calendar { font-size: 0.85rem; }
+    #calendar .fc-timegrid-slot { height: 1.6em; }
+    #calendar .fc-col-header-cell.is-today { background: #eff6ff; }
+    .fc .fc-event.ev-unassignable { border-width: 2px; border-style: dashed; }
+    .ev-inner { padding: 2px 4px; line-height: 1.3; overflow: hidden; cursor: pointer; }
+    .ev-inner .ev-time { font-size: 0.75rem; opacity: 0.85; }
+    .ev-inner .ev-name { font-weight: 700; }
+    .ev-inner .ev-room, .ev-inner .ev-teacher { font-size: 0.78rem; }
+    .ev-body { font-size: 0.92rem; line-height: 1.8; }
+    .ev-body .row-label { color: var(--text-muted); display: inline-block; min-width: 72px; }
+
     /* 指定教室對話框 */
     dialog {
       border: none;
@@ -313,13 +336,42 @@
       {% if user.role in ('teacher', 'admin') %}
         <button class="tab-btn" data-tab="courses">{% if user.role == 'admin' %}全部課程{% else %}我的課程{% endif %}</button>
       {% endif %}
+      <button class="tab-btn" data-tab="calendar">週課表</button>
     </div>
 
-    {% if user.role not in ('teacher', 'admin') %}
+    <!-- ================= 週課表 ================= -->
+    <div class="tab-panel" id="panel-calendar">
       <section class="card">
-        <div class="empty-state">一般使用者可以在「週課表」檢視排課狀態（週課表將於下一階段開放）。</div>
+        <div class="cal-toolbar">
+          <div class="cal-nav">
+            <button type="button" class="btn btn-ghost btn-sm" id="calPrev">‹ 上一週</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="calToday">本週</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="calNext">下一週 ›</button>
+            <strong id="calTitle" class="cal-title"></strong>
+          </div>
+          <div class="filter-row">
+            <select id="calRoom"><option value="">全部教室</option></select>
+            <select id="calTeacher"><option value="">全部老師</option></select>
+          </div>
+        </div>
+        <div class="cal-legend">
+          <span><i class="lg lg-assigned"></i>已排定（顯示排定教室）</span>
+          <span><i class="lg lg-pending"></i>待排定（顯示第一志願）</span>
+          <span><i class="lg lg-unassignable"></i>志願皆衝突，無法排定</span>
+        </div>
+        <div id="calError" class="error-msg"></div>
+        <div id="calendar"></div>
       </section>
-    {% endif %}
+    </div>
+
+    <!-- 課程詳細資訊 -->
+    <dialog id="eventDialog">
+      <h3 id="evTitle"></h3>
+      <div id="evBody" class="ev-body"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="evClose">關閉</button>
+      </div>
+    </dialog>
 
     {% if user.role in ('teacher', 'admin') %}
     <!-- ================= 課程清單 ================= -->
@@ -509,6 +561,13 @@
     function showTab(name) {
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
       document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `panel-${name}`));
+      if (name === "calendar") {
+        // 日曆要在容器可見後才建立，尺寸才會正確；切回來時重新載入以反映其他分頁的修改
+        if (!calendar) initCalendar();
+        else { calendar.updateSize(); calendar.refetchEvents(); }
+      } else if (name === "courses" && CAN_EDIT) {
+        loadCourses();
+      }
     }
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
@@ -802,18 +861,137 @@
       }
     }
 
+    // ---------------- 週課表 ----------------
+    let calendar = null;
+    const EVENT_COLORS = {
+      assigned:     { bg: "#2563eb", border: "#1d4ed8", text: "#ffffff" },
+      pending:      { bg: "#cbd5e1", border: "#94a3b8", text: "#334155" },
+      unassignable: { bg: "#e2e8f0", border: "#ef4444", text: "#334155" }
+    };
+
+    function roomText(ev) {
+      const c = ev.course;
+      if (c.status === "assigned") return `教室：${c.assigned_room_code}`;
+      const first = ev.first_pref_code ? `第一志願：${ev.first_pref_code}` : "尚無志願";
+      return `${first}（${c.status === "unassignable" ? "無法排定" : "待排定"}）`;
+    }
+
+    function toFcEvent(ev) {
+      const color = EVENT_COLORS[ev.course.status] || EVENT_COLORS.pending;
+      return {
+        id: ev.id,
+        start: ev.start,
+        end: ev.end,
+        backgroundColor: color.bg,
+        borderColor: color.border,
+        textColor: color.text,
+        classNames: [`ev-${ev.course.status}`],
+        extendedProps: ev
+      };
+    }
+
+    function fetchEvents(info, success, failure) {
+      const params = new URLSearchParams({ start: localDateStr(info.start), end: localDateStr(info.end) });
+      if ($("calRoom").value) params.set("room_id", $("calRoom").value);
+      if ($("calTeacher").value) params.set("teacher_id", $("calTeacher").value);
+      $("calError").textContent = "";
+      api(`/api/schedule/events?${params}`)
+        .then(list => success(list.map(toFcEvent)))
+        .catch(err => { $("calError").textContent = err.message; failure(err); });
+    }
+
+    function renderEventContent(arg) {
+      const ev = arg.event.extendedProps;
+      return {
+        html: `<div class="ev-inner" title="${escapeHtml(ev.course.course_name)}">
+                 <div class="ev-time">${escapeHtml(arg.timeText)}</div>
+                 <div class="ev-name">${escapeHtml(ev.course.course_name)}</div>
+                 <div class="ev-room">${escapeHtml(roomText(ev))}</div>
+                 <div class="ev-teacher">${escapeHtml(ev.course.teacher_name)}</div>
+               </div>`
+      };
+    }
+
+    function updateCalTitle(info) {
+      const s = info.start;
+      const e = new Date(info.end.getTime() - 86400000);
+      $("calTitle").textContent =
+        `${s.getFullYear()}/${s.getMonth() + 1}/${s.getDate()} – ${e.getMonth() + 1}/${e.getDate()}`;
+    }
+
+    function showEventDetail(fcEvent) {
+      const ev = fcEvent.extendedProps;
+      const c = ev.course;
+      const row = (label, value) => `<div><span class="row-label">${label}</span>${value}</div>`;
+      const when = c.repeat_weekly
+        ? `每週${weekdayOf(c.course_date)} ${hm(c.start_time)}–${hm(c.end_time)}（${escapeHtml(c.course_date)} ～ ${escapeHtml(c.repeat_until)}）`
+        : `${escapeHtml(c.course_date)}（${weekdayOf(c.course_date)}）${hm(c.start_time)}–${hm(c.end_time)}`;
+      const prefs = c.preferences.length
+        ? c.preferences.map(p => `${Number(p.rank)}. ${escapeHtml(p.room_code)}`).join("、")
+        : "（無）";
+      $("evTitle").textContent = c.course_name;
+      $("evBody").innerHTML =
+        row("授課老師", escapeHtml(c.teacher_name)) +
+        row("上課時間", escapeHtml(when)) +
+        row("排定結果", renderResult(c)) +
+        row("教室志願", prefs) +
+        (c.note ? row("備註", escapeHtml(c.note)) : "");
+      $("eventDialog").showModal();
+    }
+
+    function initCalendar() {
+      if (typeof FullCalendar === "undefined") {
+        $("calError").textContent = "無法載入日曆元件（FullCalendar），請確認網路連線後重新整理頁面。";
+        return;
+      }
+      calendar = new FullCalendar.Calendar($("calendar"), {
+        initialView: "timeGridWeek",
+        headerToolbar: false,
+        firstDay: 1,
+        allDaySlot: false,
+        slotMinTime: "08:00:00",
+        slotMaxTime: "22:00:00",
+        slotDuration: "00:30:00",
+        height: "auto",
+        nowIndicator: true,
+        slotLabelFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+        eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+        dayHeaderContent: arg => `${arg.date.getMonth() + 1}/${arg.date.getDate()}（${WEEKDAYS[arg.date.getDay()]}）`,
+        events: fetchEvents,
+        eventContent: renderEventContent,
+        eventClick: info => showEventDetail(info.event),
+        datesSet: updateCalTitle
+      });
+      calendar.render();
+    }
+
+    function setupCalendarControls() {
+      const roomOpts = ROOMS.map(r => `<option value="${Number(r.id)}">${escapeHtml(roomLabel(r))}</option>`).join("");
+      const teacherOpts = TEACHERS.map(t => `<option value="${Number(t.id)}">${escapeHtml(t.name)}</option>`).join("");
+      $("calRoom").innerHTML = `<option value="">全部教室</option>` + roomOpts;
+      $("calTeacher").innerHTML = `<option value="">全部老師</option>` + teacherOpts;
+      $("calRoom").addEventListener("change", () => calendar && calendar.refetchEvents());
+      $("calTeacher").addEventListener("change", () => calendar && calendar.refetchEvents());
+      $("calPrev").addEventListener("click", () => calendar && calendar.prev());
+      $("calNext").addEventListener("click", () => calendar && calendar.next());
+      $("calToday").addEventListener("click", () => calendar && calendar.today());
+      $("evClose").addEventListener("click", () => $("eventDialog").close());
+    }
+
     // ---------------- 初始化 ----------------
     async function init() {
-      const firstTab = document.querySelector(".tab-btn");
-      if (firstTab) showTab(firstTab.dataset.tab);
-      if (!CAN_EDIT) return;
-
       try {
         [ROOMS, TEACHERS] = await Promise.all([api("/api/schedule/rooms"), api("/api/schedule/teachers")]);
       } catch (err) {
-        $("formError").textContent = err.message;
-        return;
+        $("calError").textContent = err.message;
+        if ($("formError")) $("formError").textContent = err.message;
       }
+      setupCalendarControls();
+      if (CAN_EDIT) setupCourseForm();
+      showTab(document.querySelector(".tab-btn").dataset.tab);
+    }
+
+    function setupCourseForm() {
       fillRoomSelect($("fPref1"), "請選擇教室");
       fillRoomSelect($("fPref2"), "（不填）");
       fillRoomSelect($("fPref3"), "（不填）");
@@ -835,8 +1013,7 @@
       $("btnCancelEdit").addEventListener("click", resetForm);
       $("listStatus").addEventListener("change", renderCourses);
 
-      resetForm();
-      await loadCourses();
+      resetForm();   // 清單會在切到課程分頁時載入
     }
 
     init();

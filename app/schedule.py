@@ -409,19 +409,10 @@ def schedule_teachers(request: Request):
 # ---------------------------------------------------------------------------
 # 課程 CRUD API
 # ---------------------------------------------------------------------------
-@router.get("/api/schedule/courses")
-def list_courses(
-    request: Request,
-    mine: bool = False,
-    teacher_id: Optional[int] = None,
-    room_id: Optional[int] = None,
-    start: Optional[date] = None,
-    end: Optional[date] = None,
-):
-    user = require_login(request)
+def select_courses(cur, teacher_id: Optional[int] = None, room_id: Optional[int] = None,
+                   start: Optional[date] = None, end: Optional[date] = None) -> list:
+    """依條件查詢課程；start / end 為日期區間（含），每週重複課程只要期間有交集就會列出。"""
     where, params = [], []
-    if mine:
-        where.append("c.teacher_id = %s"); params.append(user["id"])
     if teacher_id:
         where.append("c.teacher_id = %s"); params.append(teacher_id)
     if room_id:
@@ -438,9 +429,70 @@ def list_courses(
         where.append("c.course_date <= %s"); params.append(end)
     sql = COURSE_SELECT + (" WHERE " + " AND ".join(where) if where else "") + \
         " ORDER BY c.course_date, c.start_time, c.id"
+    cur.execute(sql, params)
+    return cur.fetchall()
+
+
+@router.get("/api/schedule/courses")
+def list_courses(
+    request: Request,
+    mine: bool = False,
+    teacher_id: Optional[int] = None,
+    room_id: Optional[int] = None,
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+):
+    user = require_login(request)
+    if mine:
+        teacher_id = user["id"]
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute(sql, params)
-        return [present(user, c) for c in cur.fetchall()]
+        rows = select_courses(cur, teacher_id=teacher_id, room_id=room_id, start=start, end=end)
+        return [present(user, c) for c in rows]
+
+
+def occurrences(course, start: date, end: date) -> list:
+    """課程在 [start, end) 區間內的每一次上課日期。"""
+    first, last = course["course_date"], course["repeat_until"] or course["course_date"]
+    d = first
+    if d < start:
+        d += timedelta(days=7 * -(-(start - d).days // 7))   # 跳到 start 當天或之後的第一次
+    result = []
+    while d <= last and d < end:
+        result.append(d)
+        d += timedelta(days=7)
+    return result
+
+
+@router.get("/api/schedule/events")
+def calendar_events(
+    request: Request,
+    start: date,
+    end: date,
+    room_id: Optional[int] = None,
+    teacher_id: Optional[int] = None,
+):
+    """週日曆用：把課程（含每週重複）展開成 [start, end) 期間內的每一次上課。"""
+    user = require_login(request)
+    if end <= start or (end - start).days > 62:
+        raise HTTPException(400, "查詢的日期範圍不正確")
+    with get_conn() as conn, conn.cursor() as cur:
+        rows = select_courses(cur, teacher_id=teacher_id, room_id=room_id,
+                              start=start, end=end - timedelta(days=1))
+    events = []
+    for c in rows:
+        course = present(user, c)
+        first_pref = c["preferences"][0] if c["preferences"] else None
+        for d in occurrences(c, start, end):
+            events.append({
+                "id": f"{c['id']}_{d.isoformat()}",
+                "course_id": c["id"],
+                "date": d,
+                "start": f"{d.isoformat()}T{_hm(c['start_time'])}",
+                "end": f"{d.isoformat()}T{_hm(c['end_time'])}",
+                "course": course,
+                "first_pref_code": first_pref["room_code"] if first_pref else None,
+            })
+    return events
 
 
 @router.get("/api/schedule/courses/{course_id}")
