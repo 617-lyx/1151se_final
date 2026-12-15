@@ -1,0 +1,543 @@
+"""
+模組三：志願排課模組
+
+功能
+- 須登入才能使用（頁面未登入顯示請先登入；/api/schedule/* 未登入回 401）
+- 教師（role == 'teacher'）登記課程時段與教室志願（第一志願必填，最多 MAX_PREFERENCES 個），
+  只能新增／修改／刪除自己的課程
+- 課程可為「單次」或「每週重複」（course_date 起每 7 天一次，直到 repeat_until）
+- 管理員（role == 'admin'）可管理所有課程、指派老師、手動指定排定教室
+
+資料表（啟動時由 ensure_schema() 自動建立，可重複執行；SQL 另存於 db/module3_schedule.sql）
+- courses：課程與排定結果（assigned_room_id / status / assigned_rank）
+- course_preferences：教室志願（course_id, rank, room_id）
+- 只讀取共用的 users / rooms / bookings，不更動其欄位
+
+教室是否可用 = 該時段沒有「已排定的其他課程」，也沒有模組二「已核准／借出中」的借用
+"""
+import os
+from pathlib import Path
+from datetime import date, time, timedelta
+from typing import List, Optional
+
+import psycopg2
+from psycopg2.extras import RealDictCursor
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
+
+router = APIRouter()
+
+BASE_DIR = Path(__file__).resolve().parent
+TEMPLATE_DIR = BASE_DIR / "templates" if (BASE_DIR / "templates").exists() else BASE_DIR.parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+
+MAX_PREFERENCES = 3            # 志願數上限（資料表不限制，要擴充只改這裡）
+DAY_START = time(8, 0)         # 可排課時間範圍（與週日曆顯示範圍一致）
+DAY_END = time(22, 0)
+MAX_REPEAT_DAYS = 366          # 每週重複課程最長期間
+ASSIGN_LOCK_KEY = 30001        # 排定教室時使用的 advisory lock，避免同時排定造成重複佔用
+
+
+def get_conn():
+    return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+
+
+def require_login(request: Request):
+    user = request.session.get("user")
+    if not user:
+        raise HTTPException(401, "請先登入")
+    return user
+
+
+def require_admin(request: Request):
+    user = require_login(request)
+    if user.get("role") != "admin":
+        raise HTTPException(403, "權限不足：僅管理員可執行此操作")
+    return user
+
+
+def require_editor(request: Request):
+    """教師或管理員才能登記／修改課程。"""
+    user = require_login(request)
+    if user.get("role") not in ("teacher", "admin"):
+        raise HTTPException(403, "權限不足：僅教師或管理員可登記課程")
+    return user
+
+
+def is_admin(user) -> bool:
+    return user.get("role") == "admin"
+
+
+# ---------------------------------------------------------------------------
+# 資料表建立
+# ---------------------------------------------------------------------------
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS courses (
+    id               SERIAL PRIMARY KEY,
+    teacher_id       INT NOT NULL REFERENCES users(id),
+    course_name      VARCHAR(100) NOT NULL,
+    course_date      DATE NOT NULL,
+    start_time       TIME NOT NULL,
+    end_time         TIME NOT NULL,
+    repeat_weekly    BOOLEAN NOT NULL DEFAULT false,
+    repeat_until     DATE,
+    note             TEXT,
+    status           VARCHAR(20) NOT NULL DEFAULT 'pending',
+    assigned_room_id INT REFERENCES rooms(id) ON DELETE SET NULL,
+    assigned_rank    SMALLINT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT courses_time_chk   CHECK (end_time > start_time),
+    CONSTRAINT courses_status_chk CHECK (status IN ('pending', 'assigned', 'unassignable')),
+    CONSTRAINT courses_repeat_chk CHECK (
+        (repeat_weekly AND repeat_until IS NOT NULL AND repeat_until >= course_date)
+        OR (NOT repeat_weekly AND repeat_until IS NULL)
+    )
+);
+
+CREATE TABLE IF NOT EXISTS course_preferences (
+    course_id INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    rank      SMALLINT NOT NULL CHECK (rank >= 1),
+    room_id   INT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    PRIMARY KEY (course_id, rank),
+    UNIQUE (course_id, room_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_courses_date      ON courses (course_date);
+CREATE INDEX IF NOT EXISTS idx_courses_room_date ON courses (assigned_room_id, course_date);
+CREATE INDEX IF NOT EXISTS idx_courses_teacher   ON courses (teacher_id);
+"""
+
+
+def ensure_schema():
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(SCHEMA_SQL)
+        # 排定教室被模組一刪除（ON DELETE SET NULL）的課程，改回待排定
+        cur.execute(
+            """UPDATE courses SET status = 'pending', assigned_rank = NULL, updated_at = now()
+               WHERE status = 'assigned' AND assigned_room_id IS NULL"""
+        )
+
+
+# ---------------------------------------------------------------------------
+# 時段重疊判斷（同時支援單次與每週重複課程）
+#
+# 一門課的上課日期 = course_date + 7k（k ≥ 0），且 ≤ end_date
+#   end_date = repeat_until（每週重複）或 course_date（單次）
+# 兩個時段會撞到 ⇔ 星期幾相同、日期區間有交集、時間重疊（頭尾相接不算重疊）
+# ---------------------------------------------------------------------------
+def make_slot(course_date: date, repeat_until: Optional[date], start_time: time, end_time: time) -> dict:
+    return {
+        "d_start": course_date,
+        "d_end": repeat_until or course_date,
+        "dow": course_date.isoweekday() % 7,   # 與 PostgreSQL EXTRACT(DOW) 相同：週日 = 0
+        "s": start_time,
+        "e": end_time,
+    }
+
+
+def slot_of(course) -> dict:
+    return make_slot(course["course_date"], course["repeat_until"], course["start_time"], course["end_time"])
+
+
+# 課程 c 與參數時段重疊的條件（搭配 make_slot 的具名參數）
+COURSE_OVERLAP_SQL = """
+    c.course_date <= %(d_end)s
+    AND COALESCE(c.repeat_until, c.course_date) >= %(d_start)s
+    AND EXTRACT(DOW FROM c.course_date) = %(dow)s
+    AND c.start_time < %(e)s AND c.end_time > %(s)s
+"""
+
+
+def room_blockers(cur, room_id: int, slot: dict, exclude_course_id: Optional[int] = None) -> dict:
+    """回傳在該教室、該時段會造成衝突的「已排定課程」與模組二「已核准／借出中借用」。"""
+    params = dict(slot, room_id=room_id, exclude=exclude_course_id or 0)
+    cur.execute(
+        f"""
+        SELECT c.id, c.course_name, c.course_date, c.repeat_until, c.start_time, c.end_time,
+               u.name AS teacher_name
+        FROM courses c
+        JOIN users u ON u.id = c.teacher_id
+        WHERE c.status = 'assigned'
+          AND c.assigned_room_id = %(room_id)s
+          AND c.id <> %(exclude)s
+          AND {COURSE_OVERLAP_SQL}
+        ORDER BY c.course_date, c.start_time
+        """,
+        params,
+    )
+    courses = cur.fetchall()
+    cur.execute(
+        """
+        SELECT b.id, b.booking_date, b.start_time, b.end_time, b.status, u.name AS user_name
+        FROM bookings b
+        JOIN users u ON u.id = b.user_id
+        WHERE b.room_id = %(room_id)s
+          AND b.status IN ('approved', 'borrowed')
+          AND b.booking_date BETWEEN %(d_start)s AND %(d_end)s
+          AND EXTRACT(DOW FROM b.booking_date) = %(dow)s
+          AND b.start_time < %(e)s AND b.end_time > %(s)s
+        ORDER BY b.booking_date, b.start_time
+        """,
+        params,
+    )
+    bookings = cur.fetchall()
+    return {"courses": courses, "bookings": bookings}
+
+
+def has_blockers(blockers: dict) -> bool:
+    return bool(blockers["courses"] or blockers["bookings"])
+
+
+def _hm(t: time) -> str:
+    return t.strftime("%H:%M")
+
+
+def describe_blockers(blockers: dict) -> str:
+    parts = []
+    for c in blockers["courses"]:
+        when = f"每週，{c['course_date']}～{c['repeat_until']}" if c["repeat_until"] else str(c["course_date"])
+        parts.append(f"課程「{c['course_name']}」（{c['teacher_name']}，{when} {_hm(c['start_time'])}-{_hm(c['end_time'])}）")
+    for b in blockers["bookings"]:
+        parts.append(f"借用 #{b['id']}（{b['user_name']}，{b['booking_date']} {_hm(b['start_time'])}-{_hm(b['end_time'])}）")
+    return "、".join(parts)
+
+
+def find_course_conflicts(room_id: int, date_: date, start_time: time, end_time: time,
+                          exclude_course_id: Optional[int] = None) -> list:
+    """
+    回傳在指定教室、指定日期與時段「已排定」的課程（含每週重複課程在該日的那一次）。
+
+    用途：提供給模組二（預約借用）在申請／核准借用時，避開已排定的課程。
+    例：
+        from app.schedule import find_course_conflicts
+        if find_course_conflicts(room_id, booking_date, start_time, end_time):
+            raise HTTPException(409, "該時段已排定課程")
+    """
+    slot = make_slot(date_, None, start_time, end_time)
+    params = dict(slot, room_id=room_id, exclude=exclude_course_id or 0)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT c.id, c.course_name, c.course_date, c.repeat_weekly, c.repeat_until,
+                   c.start_time, c.end_time, c.teacher_id, u.name AS teacher_name
+            FROM courses c
+            JOIN users u ON u.id = c.teacher_id
+            WHERE c.status = 'assigned'
+              AND c.assigned_room_id = %(room_id)s
+              AND c.id <> %(exclude)s
+              AND {COURSE_OVERLAP_SQL}
+            ORDER BY c.start_time
+            """,
+            params,
+        )
+        return cur.fetchall()
+
+
+# ---------------------------------------------------------------------------
+# 資料模型與驗證
+# ---------------------------------------------------------------------------
+class CourseIn(BaseModel):
+    course_name: str = ""
+    course_date: Optional[date] = None
+    start_time: Optional[time] = None
+    end_time: Optional[time] = None
+    repeat_weekly: bool = False
+    repeat_until: Optional[date] = None
+    preferences: List[Optional[int]] = []   # 依志願順序的 room_id，第一個為第一志願
+    note: Optional[str] = None
+    teacher_id: Optional[int] = None        # 只有管理員可指定；教師傳入會被忽略
+
+
+class AssignIn(BaseModel):
+    room_id: Optional[int] = None           # None = 取消排定，回到待排定
+    force: bool = False                     # 教室在該時段已被佔用時，確認後仍強制指定
+
+
+def clean_course(cur, data: CourseIn, user, existing=None) -> dict:
+    name = (data.course_name or "").strip()
+    if not name:
+        raise HTTPException(400, "課程名稱不可空白")
+    if len(name) > 100:
+        raise HTTPException(400, "課程名稱不可超過 100 字")
+    if not data.course_date:
+        raise HTTPException(400, "請選擇日期")
+    if not data.start_time or not data.end_time:
+        raise HTTPException(400, "請填寫開始與結束時間")
+    start_t = data.start_time.replace(second=0, microsecond=0, tzinfo=None)
+    end_t = data.end_time.replace(second=0, microsecond=0, tzinfo=None)
+    if end_t <= start_t:
+        raise HTTPException(400, "結束時間要晚於開始時間")
+    if start_t < DAY_START or end_t > DAY_END:
+        raise HTTPException(400, f"上課時間需介於 {_hm(DAY_START)} 到 {_hm(DAY_END)} 之間")
+
+    repeat_until = None
+    if data.repeat_weekly:
+        if not data.repeat_until:
+            raise HTTPException(400, "每週重複的課程請填寫重複結束日期")
+        if data.repeat_until < data.course_date:
+            raise HTTPException(400, "重複結束日期不可早於第一次上課日期")
+        if data.repeat_until > data.course_date + timedelta(days=MAX_REPEAT_DAYS):
+            raise HTTPException(400, "每週重複的期間最長一年")
+        repeat_until = data.repeat_until
+
+    # 志願：去掉空白欄位後依序排列
+    prefs = [p for p in data.preferences if p is not None]
+    if not prefs:
+        raise HTTPException(400, "第一志願為必填")
+    if len(prefs) > MAX_PREFERENCES:
+        raise HTTPException(400, f"志願最多 {MAX_PREFERENCES} 個")
+    if len(set(prefs)) != len(prefs):
+        raise HTTPException(400, "同一門課的教室志願不可重複")
+    cur.execute("SELECT id FROM rooms WHERE id = ANY(%s)", (prefs,))
+    if len(cur.fetchall()) != len(prefs):
+        raise HTTPException(400, "志願中有不存在的教室")
+
+    # 授課老師：一律以 session 為準，只有管理員可以指定
+    if is_admin(user):
+        teacher_id = data.teacher_id or (existing["teacher_id"] if existing else None)
+        if not teacher_id:
+            raise HTTPException(400, "請選擇授課老師")
+        cur.execute("SELECT id FROM users WHERE id = %s AND role = 'teacher'", (teacher_id,))
+        if not cur.fetchone():
+            raise HTTPException(400, "找不到該授課老師（必須是身分為教師的使用者）")
+    else:
+        teacher_id = existing["teacher_id"] if existing else user["id"]
+        cur.execute("SELECT id FROM users WHERE id = %s", (teacher_id,))
+        if not cur.fetchone():
+            raise HTTPException(400, "找不到目前登入的使用者，請重新登入")
+
+    note = (data.note or "").strip() or None
+    return {
+        "teacher_id": teacher_id,
+        "course_name": name,
+        "course_date": data.course_date,
+        "start_time": start_t,
+        "end_time": end_t,
+        "repeat_weekly": bool(data.repeat_weekly),
+        "repeat_until": repeat_until,
+        "note": note,
+        "preferences": prefs,
+    }
+
+
+def save_preferences(cur, course_id: int, prefs: list):
+    cur.execute("DELETE FROM course_preferences WHERE course_id = %s", (course_id,))
+    for rank, room_id in enumerate(prefs, start=1):
+        cur.execute(
+            "INSERT INTO course_preferences (course_id, rank, room_id) VALUES (%s, %s, %s)",
+            (course_id, rank, room_id),
+        )
+
+
+# ---------------------------------------------------------------------------
+# 查詢共用
+# ---------------------------------------------------------------------------
+COURSE_SELECT = """
+SELECT c.*, u.name AS teacher_name,
+       ar.room_code AS assigned_room_code, ar.name AS assigned_room_name,
+       COALESCE((
+           SELECT json_agg(json_build_object('rank', p.rank, 'room_id', p.room_id,
+                                             'room_code', r.room_code, 'room_name', r.name)
+                           ORDER BY p.rank)
+           FROM course_preferences p
+           JOIN rooms r ON r.id = p.room_id
+           WHERE p.course_id = c.id
+       ), '[]'::json) AS preferences
+FROM courses c
+JOIN users u ON u.id = c.teacher_id
+LEFT JOIN rooms ar ON ar.id = c.assigned_room_id
+"""
+
+
+def fetch_course(cur, course_id: int):
+    cur.execute(COURSE_SELECT + " WHERE c.id = %s", (course_id,))
+    row = cur.fetchone()
+    if not row:
+        raise HTTPException(404, "找不到該課程")
+    return row
+
+
+def can_edit(user, course) -> bool:
+    if is_admin(user):
+        return True
+    return user.get("role") == "teacher" and course["teacher_id"] == user.get("id")
+
+
+def present(user, course) -> dict:
+    """加上 can_edit 旗標；非本人或管理員看不到備註。"""
+    row = dict(course)
+    row["can_edit"] = can_edit(user, course)
+    if not row["can_edit"]:
+        row["note"] = None
+    return row
+
+
+# ---------------------------------------------------------------------------
+# 基本資料 API
+# ---------------------------------------------------------------------------
+@router.get("/api/schedule/rooms")
+def schedule_rooms(request: Request):
+    require_login(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id, room_code, name FROM rooms ORDER BY room_code")
+        return cur.fetchall()
+
+
+@router.get("/api/schedule/teachers")
+def schedule_teachers(request: Request):
+    require_login(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id, name FROM users WHERE role = 'teacher' ORDER BY name")
+        return cur.fetchall()
+
+
+# ---------------------------------------------------------------------------
+# 課程 CRUD API
+# ---------------------------------------------------------------------------
+@router.get("/api/schedule/courses")
+def list_courses(
+    request: Request,
+    mine: bool = False,
+    teacher_id: Optional[int] = None,
+    room_id: Optional[int] = None,
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+):
+    user = require_login(request)
+    where, params = [], []
+    if mine:
+        where.append("c.teacher_id = %s"); params.append(user["id"])
+    if teacher_id:
+        where.append("c.teacher_id = %s"); params.append(teacher_id)
+    if room_id:
+        # 已排定看排定教室；尚未排定看第一志願
+        where.append(
+            """(c.assigned_room_id = %s OR (c.assigned_room_id IS NULL AND EXISTS (
+                   SELECT 1 FROM course_preferences p
+                   WHERE p.course_id = c.id AND p.rank = 1 AND p.room_id = %s)))"""
+        )
+        params += [room_id, room_id]
+    if start:
+        where.append("COALESCE(c.repeat_until, c.course_date) >= %s"); params.append(start)
+    if end:
+        where.append("c.course_date <= %s"); params.append(end)
+    sql = COURSE_SELECT + (" WHERE " + " AND ".join(where) if where else "") + \
+        " ORDER BY c.course_date, c.start_time, c.id"
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(sql, params)
+        return [present(user, c) for c in cur.fetchall()]
+
+
+@router.get("/api/schedule/courses/{course_id}")
+def get_course(course_id: int, request: Request):
+    user = require_login(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        return present(user, fetch_course(cur, course_id))
+
+
+@router.post("/api/schedule/courses")
+def create_course(data: CourseIn, request: Request):
+    user = require_editor(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        d = clean_course(cur, data, user)
+        cur.execute(
+            """INSERT INTO courses (teacher_id, course_name, course_date, start_time, end_time,
+                                    repeat_weekly, repeat_until, note)
+               VALUES (%(teacher_id)s, %(course_name)s, %(course_date)s, %(start_time)s, %(end_time)s,
+                       %(repeat_weekly)s, %(repeat_until)s, %(note)s)
+               RETURNING id""",
+            d,
+        )
+        course_id = cur.fetchone()["id"]
+        save_preferences(cur, course_id, d["preferences"])
+        return present(user, fetch_course(cur, course_id))
+
+
+@router.put("/api/schedule/courses/{course_id}")
+def update_course(course_id: int, data: CourseIn, request: Request):
+    user = require_editor(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(%s)", (ASSIGN_LOCK_KEY,))
+        old = fetch_course(cur, course_id)
+        if not can_edit(user, old):
+            raise HTTPException(403, "只能修改自己的課程")
+        d = clean_course(cur, data, user, existing=old)
+
+        old_prefs = [p["room_id"] for p in old["preferences"]]
+        time_changed = (
+            d["course_date"] != old["course_date"]
+            or d["start_time"] != old["start_time"]
+            or d["end_time"] != old["end_time"]
+            or d["repeat_until"] != old["repeat_until"]
+        )
+        reset = time_changed or d["preferences"] != old_prefs
+
+        d["id"] = course_id
+        cur.execute(
+            """UPDATE courses SET teacher_id = %(teacher_id)s, course_name = %(course_name)s,
+                   course_date = %(course_date)s, start_time = %(start_time)s, end_time = %(end_time)s,
+                   repeat_weekly = %(repeat_weekly)s, repeat_until = %(repeat_until)s,
+                   note = %(note)s, updated_at = now()
+               WHERE id = %(id)s""",
+            d,
+        )
+        if reset:
+            # 日期、時間或志願有變更 → 排定結果清空，回到待排定
+            cur.execute(
+                """UPDATE courses SET status = 'pending', assigned_room_id = NULL, assigned_rank = NULL
+                   WHERE id = %s""",
+                (course_id,),
+            )
+        save_preferences(cur, course_id, d["preferences"])
+        result = present(user, fetch_course(cur, course_id))
+        result["reset"] = reset and old["status"] != "pending"
+        return result
+
+
+@router.delete("/api/schedule/courses/{course_id}")
+def delete_course(course_id: int, request: Request):
+    user = require_editor(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        course = fetch_course(cur, course_id)
+        if not can_edit(user, course):
+            raise HTTPException(403, "只能刪除自己的課程")
+        cur.execute("DELETE FROM courses WHERE id = %s", (course_id,))
+        return {"deleted": course_id}
+
+
+# ---------------------------------------------------------------------------
+# 管理員：手動指定排定教室
+# ---------------------------------------------------------------------------
+@router.put("/api/schedule/courses/{course_id}/assign")
+def assign_room(course_id: int, data: AssignIn, request: Request):
+    user = require_admin(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(%s)", (ASSIGN_LOCK_KEY,))
+        course = fetch_course(cur, course_id)
+
+        if data.room_id is None:
+            cur.execute(
+                """UPDATE courses SET status = 'pending', assigned_room_id = NULL, assigned_rank = NULL,
+                       updated_at = now() WHERE id = %s""",
+                (course_id,),
+            )
+            return present(user, fetch_course(cur, course_id))
+
+        cur.execute("SELECT id FROM rooms WHERE id = %s", (data.room_id,))
+        if not cur.fetchone():
+            raise HTTPException(400, "找不到該教室")
+
+        blockers = room_blockers(cur, data.room_id, slot_of(course), exclude_course_id=course_id)
+        if has_blockers(blockers) and not data.force:
+            raise HTTPException(409, f"該教室在此時段已被佔用：{describe_blockers(blockers)}")
+
+        rank = next((p["rank"] for p in course["preferences"] if p["room_id"] == data.room_id), None)
+        cur.execute(
+            """UPDATE courses SET status = 'assigned', assigned_room_id = %s, assigned_rank = %s,
+                   updated_at = now() WHERE id = %s""",
+            (data.room_id, rank, course_id),
+        )
+        return present(user, fetch_course(cur, course_id))
