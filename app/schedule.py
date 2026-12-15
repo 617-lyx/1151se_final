@@ -205,6 +205,92 @@ def describe_blockers(blockers: dict) -> str:
     return "、".join(parts)
 
 
+# 兩門課 a、b 的時段重疊條件（自我 JOIN 用）
+PAIR_OVERLAP_SQL = """
+    a.course_date <= COALESCE(b.repeat_until, b.course_date)
+    AND b.course_date <= COALESCE(a.repeat_until, a.course_date)
+    AND EXTRACT(DOW FROM a.course_date) = EXTRACT(DOW FROM b.course_date)
+    AND a.start_time < b.end_time AND b.start_time < a.end_time
+"""
+
+# 兩門課實際撞到的日期範圍（兩者星期幾相同，所以範圍內同星期幾的每一天都撞）
+PAIR_RANGE_SQL = """
+    GREATEST(a.course_date, b.course_date) AS overlap_start,
+    LEAST(COALESCE(a.repeat_until, a.course_date), COALESCE(b.repeat_until, b.course_date)) AS overlap_end
+"""
+
+
+def compute_conflicts(cur) -> dict:
+    """
+    找出目前所有的排課衝突：
+    - room：同一間「排定教室」、時段重疊的兩門已排定課程
+    - teacher：同一位老師、時段重疊的兩門課程（不論是否已排定）
+    - booking：已排定課程與模組二「已核准／借出中」的借用撞到同一教室、同一時段
+    - unassignable：志願皆衝突、無法排定的課程
+    每週重複的課程只要有任何一次撞到就算衝突，並附上撞到的日期範圍 overlap_start ~ overlap_end。
+    """
+    cur.execute(
+        f"""
+        SELECT a.id AS a_id, b.id AS b_id, r.room_code, r.name AS room_name, {PAIR_RANGE_SQL}
+        FROM courses a
+        JOIN courses b ON a.id < b.id
+        JOIN rooms r ON r.id = a.assigned_room_id
+        WHERE a.status = 'assigned' AND b.status = 'assigned'
+          AND a.assigned_room_id = b.assigned_room_id
+          AND {PAIR_OVERLAP_SQL}
+        ORDER BY overlap_start, a.id, b.id
+        """
+    )
+    room = cur.fetchall()
+    cur.execute(
+        f"""
+        SELECT a.id AS a_id, b.id AS b_id, u.name AS teacher_name, {PAIR_RANGE_SQL}
+        FROM courses a
+        JOIN courses b ON a.id < b.id
+        JOIN users u ON u.id = a.teacher_id
+        WHERE a.teacher_id = b.teacher_id
+          AND {PAIR_OVERLAP_SQL}
+        ORDER BY overlap_start, a.id, b.id
+        """
+    )
+    teacher = cur.fetchall()
+    cur.execute(
+        """
+        SELECT c.id AS course_id, bk.id AS booking_id, bk.booking_date, bk.start_time, bk.end_time,
+               bk.status AS booking_status, u.name AS user_name, r.room_code, r.name AS room_name
+        FROM courses c
+        JOIN bookings bk ON bk.room_id = c.assigned_room_id
+        JOIN users u ON u.id = bk.user_id
+        JOIN rooms r ON r.id = c.assigned_room_id
+        WHERE c.status = 'assigned'
+          AND bk.status IN ('approved', 'borrowed')
+          AND bk.booking_date BETWEEN c.course_date AND COALESCE(c.repeat_until, c.course_date)
+          AND EXTRACT(DOW FROM bk.booking_date) = EXTRACT(DOW FROM c.course_date)
+          AND bk.start_time < c.end_time AND bk.end_time > c.start_time
+        ORDER BY bk.booking_date, c.id
+        """
+    )
+    booking = cur.fetchall()
+    cur.execute("SELECT id FROM courses WHERE status = 'unassignable' ORDER BY created_at, id")
+    unassignable = [r["id"] for r in cur.fetchall()]
+    return {"room": room, "teacher": teacher, "booking": booking, "unassignable": unassignable}
+
+
+def conflict_index(conflicts: dict) -> dict:
+    """course_id -> [(起日, 迄日, 原因)]，讓日曆判斷「某一次上課」是否有衝突。"""
+    idx = {}
+    for p in conflicts["room"]:
+        for cid in (p["a_id"], p["b_id"]):
+            idx.setdefault(cid, []).append((p["overlap_start"], p["overlap_end"], f"教室 {p['room_code']} 重疊"))
+    for p in conflicts["teacher"]:
+        for cid in (p["a_id"], p["b_id"]):
+            idx.setdefault(cid, []).append((p["overlap_start"], p["overlap_end"], "同一位老師時間重疊"))
+    for b in conflicts["booking"]:
+        idx.setdefault(b["course_id"], []).append(
+            (b["booking_date"], b["booking_date"], f"與借用 #{b['booking_id']} 衝突"))
+    return idx
+
+
 def find_course_conflicts(room_id: int, date_: date, start_time: time, end_time: time,
                           exclude_course_id: Optional[int] = None) -> list:
     """
@@ -249,6 +335,12 @@ class CourseIn(BaseModel):
     preferences: List[Optional[int]] = []   # 依志願順序的 room_id，第一個為第一志願
     note: Optional[str] = None
     teacher_id: Optional[int] = None        # 只有管理員可指定；教師傳入會被忽略
+
+
+class MoveIn(BaseModel):
+    day_delta: int = 0                      # 拖曳移動的天數（每週重複課程會整個系列一起移動）
+    start_time: Optional[time] = None
+    end_time: Optional[time] = None
 
 
 class AssignIn(BaseModel):
@@ -478,12 +570,16 @@ def calendar_events(
     with get_conn() as conn, conn.cursor() as cur:
         rows = select_courses(cur, teacher_id=teacher_id, room_id=room_id,
                               start=start, end=end - timedelta(days=1))
+        conflicts = conflict_index(compute_conflicts(cur))
     events = []
     for c in rows:
         course = present(user, c)
         first_pref = c["preferences"][0] if c["preferences"] else None
         for d in occurrences(c, start, end):
+            reasons = sorted({why for s, e, why in conflicts.get(c["id"], []) if s <= d <= e})
             events.append({
+                "conflict": bool(reasons),
+                "conflict_reasons": reasons,
                 "id": f"{c['id']}_{d.isoformat()}",
                 "course_id": c["id"],
                 "date": d,
@@ -625,6 +721,61 @@ def auto_assign(request: Request):
                     "reasons": reasons or ["沒有任何教室志願"],
                 })
     return {"assigned": assigned, "unassignable": unassignable}
+
+
+# ---------------------------------------------------------------------------
+# 管理員：在週日曆拖曳課程（修改日期與時間）
+# ---------------------------------------------------------------------------
+@router.patch("/api/schedule/courses/{course_id}/time")
+def move_course(course_id: int, data: MoveIn, request: Request):
+    """
+    拖曳後立即存檔。改時間後重新檢查原排定教室在新時段是否仍可用：
+    - 仍可用：保留排定
+    - 不可用：清空排定、改回待排定，回傳 room_released = true 與原因
+    - 原本「無法排定」的課程：改回待排定，等待重新排定
+    """
+    user = require_admin(request)
+    if not data.start_time or not data.end_time:
+        raise HTTPException(400, "請提供開始與結束時間")
+    start_t = data.start_time.replace(second=0, microsecond=0, tzinfo=None)
+    end_t = data.end_time.replace(second=0, microsecond=0, tzinfo=None)
+    if end_t <= start_t:
+        raise HTTPException(400, "結束時間要晚於開始時間")
+    if start_t < DAY_START or end_t > DAY_END:
+        raise HTTPException(400, f"上課時間需介於 {_hm(DAY_START)} 到 {_hm(DAY_END)} 之間")
+    if abs(data.day_delta) > MAX_REPEAT_DAYS:
+        raise HTTPException(400, "移動的天數過大")
+
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(%s)", (ASSIGN_LOCK_KEY,))
+        course = fetch_course(cur, course_id)
+        delta = timedelta(days=data.day_delta)
+        new_date = course["course_date"] + delta
+        new_until = course["repeat_until"] + delta if course["repeat_until"] else None
+
+        status, room_id, rank = course["status"], course["assigned_room_id"], course["assigned_rank"]
+        room_released, message = False, None
+        if status == "assigned":
+            blockers = room_blockers(cur, room_id, make_slot(new_date, new_until, start_t, end_t),
+                                     exclude_course_id=course_id)
+            if has_blockers(blockers):
+                room_released = True
+                message = (f"原排定教室 {course['assigned_room_code']} 在新時段已被佔用"
+                           f"（{describe_blockers(blockers)}），已改回待排定")
+                status, room_id, rank = "pending", None, None
+        elif status == "unassignable":
+            status = "pending"
+
+        cur.execute(
+            """UPDATE courses SET course_date = %s, repeat_until = %s, start_time = %s, end_time = %s,
+                   status = %s, assigned_room_id = %s, assigned_rank = %s, updated_at = now()
+               WHERE id = %s""",
+            (new_date, new_until, start_t, end_t, status, room_id, rank, course_id),
+        )
+        result = present(user, fetch_course(cur, course_id))
+        result["room_released"] = room_released
+        result["message"] = message
+        return result
 
 
 # ---------------------------------------------------------------------------
