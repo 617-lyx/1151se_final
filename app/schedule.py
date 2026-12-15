@@ -376,6 +376,18 @@ def present(user, course) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# 頁面（未登入時頁面會顯示「請先登入」）
+# ---------------------------------------------------------------------------
+@router.get("/schedule", response_class=HTMLResponse)
+def schedule_page(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="schedule.html",
+        context={"user": request.session.get("user")},
+    )
+
+
+# ---------------------------------------------------------------------------
 # 基本資料 API
 # ---------------------------------------------------------------------------
 @router.get("/api/schedule/rooms")
