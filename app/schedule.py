@@ -521,6 +521,61 @@ def delete_course(course_id: int, request: Request):
 
 
 # ---------------------------------------------------------------------------
+# 管理員：依志願自動排定
+# ---------------------------------------------------------------------------
+@router.post("/api/schedule/auto-assign")
+def auto_assign(request: Request):
+    """
+    依建立時間先後處理「待排定」與「無法排定」的課程（無法排定的會重新嘗試，
+    因為其他課程可能已改時間或刪除），依序嘗試第 1、2、3… 志願，
+    選第一間在該時段沒有被已排定課程、也沒有被模組二已核准／借出中借用佔用的教室；
+    全部志願都衝突則標記為 unassignable。
+    在同一個交易內完成，前面排定的課程會影響後面課程的判斷。
+    """
+    require_admin(request)
+    assigned, unassignable = [], []
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(%s)", (ASSIGN_LOCK_KEY,))
+        cur.execute(
+            COURSE_SELECT + " WHERE c.status IN ('pending', 'unassignable') ORDER BY c.created_at, c.id"
+        )
+        for course in cur.fetchall():
+            slot = slot_of(course)
+            chosen = None
+            reasons = []
+            for pref in course["preferences"]:
+                blockers = room_blockers(cur, pref["room_id"], slot, exclude_course_id=course["id"])
+                if not has_blockers(blockers):
+                    chosen = pref
+                    break
+                reasons.append(f"第 {pref['rank']} 志願 {pref['room_code']} 被 {describe_blockers(blockers)} 佔用")
+
+            if chosen:
+                cur.execute(
+                    """UPDATE courses SET status = 'assigned', assigned_room_id = %s, assigned_rank = %s,
+                           updated_at = now() WHERE id = %s""",
+                    (chosen["room_id"], chosen["rank"], course["id"]),
+                )
+                assigned.append({
+                    "id": course["id"], "course_name": course["course_name"],
+                    "teacher_name": course["teacher_name"],
+                    "room_code": chosen["room_code"], "rank": chosen["rank"],
+                })
+            else:
+                cur.execute(
+                    """UPDATE courses SET status = 'unassignable', assigned_room_id = NULL, assigned_rank = NULL,
+                           updated_at = now() WHERE id = %s""",
+                    (course["id"],),
+                )
+                unassignable.append({
+                    "id": course["id"], "course_name": course["course_name"],
+                    "teacher_name": course["teacher_name"],
+                    "reasons": reasons or ["沒有任何教室志願"],
+                })
+    return {"assigned": assigned, "unassignable": unassignable}
+
+
+# ---------------------------------------------------------------------------
 # 管理員：手動指定排定教室
 # ---------------------------------------------------------------------------
 @router.put("/api/schedule/courses/{course_id}/assign")

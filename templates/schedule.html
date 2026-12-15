@@ -248,6 +248,23 @@
     .login-required { text-align: center; padding: 48px 24px; }
     .login-required h2 { justify-content: center; border: none; }
 
+    /* 自動排定 */
+    .auto-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+    .auto-result {
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      font-size: 0.88rem;
+      background: #f8fafc;
+    }
+    .auto-result h4 { margin: 0 0 6px; font-size: 0.92rem; display: flex; justify-content: space-between; }
+    .auto-result ul { margin: 4px 0 10px; padding-left: 20px; }
+    .auto-result li { margin-bottom: 3px; }
+    .auto-result .ok { color: #15803d; }
+    .auto-result .bad { color: #b91c1c; }
+    .link-btn { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.82rem; }
+
     /* 指定教室對話框 */
     dialog {
       border: none;
@@ -392,6 +409,13 @@
               </select>
             </span>
           </h2>
+          {% if user.role == 'admin' %}
+          <div class="auto-bar">
+            <button type="button" class="btn btn-assign" id="btnAutoAssign">依志願自動排定</button>
+            <span class="sub-text" style="margin: 0;">依登記先後處理「待排定」與「無法排定」的課程，依序嘗試第一、二、三志願。</span>
+          </div>
+          <div id="autoResult"></div>
+          {% endif %}
           <div id="listMsg" class="success-msg"></div>
           <div class="table-wrapper">
             <table>
@@ -746,6 +770,38 @@
       }
     }
 
+    // ---------------- 管理員：依志願自動排定 ----------------
+    async function runAutoAssign() {
+      if (!confirm("確定要依志願自動排定所有「待排定」與「無法排定」的課程嗎？")) return;
+      const btn = $("btnAutoAssign");
+      btn.disabled = true;
+      btn.textContent = "排定中…";
+      try {
+        const r = await api("/api/schedule/auto-assign", { method: "POST" });
+        const okList = r.assigned.map(a =>
+          `<li>${escapeHtml(a.course_name)}（${escapeHtml(a.teacher_name)}）→ <strong>${escapeHtml(a.room_code)}</strong>（第 ${Number(a.rank)} 志願）</li>`
+        ).join("");
+        const badList = r.unassignable.map(u =>
+          `<li>${escapeHtml(u.course_name)}（${escapeHtml(u.teacher_name)}）
+             <ul>${u.reasons.map(x => `<li>${escapeHtml(x)}</li>`).join("")}</ul></li>`
+        ).join("");
+        $("autoResult").innerHTML = `
+          <div class="auto-result">
+            <h4><span>自動排定結果：成功 ${r.assigned.length} 門、無法排定 ${r.unassignable.length} 門</span>
+                <button type="button" class="link-btn" onclick="document.getElementById('autoResult').innerHTML=''">關閉 ✕</button></h4>
+            ${r.assigned.length || r.unassignable.length ? "" : `<div>目前沒有需要排定的課程。</div>`}
+            ${okList ? `<div class="ok"><strong>已排定</strong></div><ul>${okList}</ul>` : ""}
+            ${badList ? `<div class="bad"><strong>志願皆衝突，無法排定</strong></div><ul>${badList}</ul>` : ""}
+          </div>`;
+        await loadCourses();
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "依志願自動排定";
+      }
+    }
+
     // ---------------- 初始化 ----------------
     async function init() {
       const firstTab = document.querySelector(".tab-btn");
@@ -769,6 +825,7 @@
         $("listTeacher").addEventListener("change", loadCourses);
         $("assignCancel").addEventListener("click", () => $("assignDialog").close());
         $("assignOk").addEventListener("click", submitAssign);
+        $("btnAutoAssign").addEventListener("click", runAutoAssign);
       }
 
       $("fRepeat").addEventListener("change", () => {
