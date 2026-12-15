@@ -293,6 +293,57 @@
     .ev-body { font-size: 0.92rem; line-height: 1.8; }
     .ev-body .row-label { color: var(--text-muted); display: inline-block; min-width: 72px; }
 
+    /* 衝突清單 */
+    .tab-count:not(:empty) {
+      display: inline-block;
+      min-width: 20px;
+      padding: 1px 6px;
+      margin-left: 4px;
+      border-radius: 999px;
+      background: #dc2626;
+      color: #fff;
+      font-size: 0.75rem;
+    }
+    .conflict-summary { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .conflict-summary a {
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid var(--border-color);
+      font-size: 0.88rem;
+      color: #334155;
+      text-decoration: none;
+    }
+    .conflict-summary a strong { color: #b91c1c; font-size: 1rem; margin-left: 4px; }
+    .conflict-summary a.zero strong { color: #15803d; }
+    .conflict-section { margin-bottom: 22px; }
+    .conflict-section h3 { font-size: 1rem; margin: 0 0 8px; color: #b91c1c; }
+    .conflict-section h3 .sub-text { display: inline; margin-left: 6px; font-weight: normal; }
+    .conflict-item {
+      border: 1px solid #fecaca;
+      background: #fff7f7;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .conflict-reason { font-weight: 700; color: #991b1b; font-size: 0.9rem; margin-bottom: 8px; }
+    .conflict-courses { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; }
+    .conflict-courses.single { grid-template-columns: 1fr; }
+    .conflict-vs { align-self: center; font-weight: 700; color: #b91c1c; }
+    .conflict-course {
+      background: #fff;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 0.86rem;
+      line-height: 1.6;
+    }
+    .conflict-actions { margin-top: 6px; }
+    @media (max-width: 700px) {
+      .conflict-courses { grid-template-columns: 1fr; }
+      .conflict-vs { justify-self: center; }
+    }
+
     /* 指定教室對話框 */
     dialog {
       border: none;
@@ -342,7 +393,25 @@
         <button class="tab-btn" data-tab="courses">{% if user.role == 'admin' %}全部課程{% else %}我的課程{% endif %}</button>
       {% endif %}
       <button class="tab-btn" data-tab="calendar">週課表</button>
+      {% if user.role == 'admin' %}
+        <button class="tab-btn" data-tab="conflicts">衝突清單 <span id="conflictCount" class="tab-count"></span></button>
+      {% endif %}
     </div>
+
+    {% if user.role == 'admin' %}
+    <!-- ================= 衝突清單（管理員） ================= -->
+    <div class="tab-panel" id="panel-conflicts">
+      <section class="card">
+        <h2>
+          <span>時間衝突課程清單</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnReloadConflicts">重新整理</button>
+        </h2>
+        <div id="conflictSummary" class="conflict-summary"></div>
+        <div id="conflictError" class="error-msg"></div>
+        <div id="conflictBody"></div>
+      </section>
+    </div>
+    {% endif %}
 
     <!-- ================= 週課表 ================= -->
     <div class="tab-panel" id="panel-calendar">
@@ -576,6 +645,8 @@
         else { calendar.updateSize(); calendar.refetchEvents(); }
       } else if (name === "courses" && CAN_EDIT) {
         loadCourses();
+      } else if (name === "conflicts") {
+        loadConflicts();
       }
     }
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -683,7 +754,7 @@
         await api(`/api/schedule/courses/${Number(c.id)}`, { method: "DELETE" });
         if (editingId === c.id) resetForm();
         flashList(`已刪除課程「${c.course_name}」`);
-        await loadCourses();
+        await afterChange();
       } catch (err) {
         alert(err.message);
       }
@@ -785,7 +856,7 @@
           resetForm();
           $("formSuccess").textContent = "課程已登記！目前狀態為「待排定」，請等待管理員排定教室。";
         }
-        await loadCourses();
+        await afterChange();
       } catch (err) {
         $("formError").textContent = err.message;
       } finally {
@@ -830,7 +901,8 @@
         }
         $("assignDialog").close();
         flashList(roomId ? `已將「${c.course_name}」排定教室` : `已取消「${c.course_name}」的排定`);
-        await loadCourses();
+        await afterChange();
+        if (calendar) calendar.refetchEvents();
       } catch (err) {
         $("assignError").textContent = err.message;
       } finally {
@@ -861,7 +933,7 @@
             ${okList ? `<div class="ok"><strong>已排定</strong></div><ul>${okList}</ul>` : ""}
             ${badList ? `<div class="bad"><strong>志願皆衝突，無法排定</strong></div><ul>${badList}</ul>` : ""}
           </div>`;
-        await loadCourses();
+        await afterChange();
       } catch (err) {
         alert(err.message);
       } finally {
@@ -946,6 +1018,7 @@
         $("calendar").classList.remove("cal-saving");
         // 重新載入：每週重複課程的其他週次、衝突標示都可能改變
         calendar.refetchEvents();
+        loadConflicts();
       }
     }
 
@@ -1046,6 +1119,103 @@
       $("evClose").addEventListener("click", () => $("eventDialog").close());
     }
 
+    // ---------------- 管理員：衝突清單 ----------------
+    let CONFLICT_COURSES = {};
+
+    async function loadConflicts() {
+      if (!IS_ADMIN) return;
+      let data;
+      try {
+        data = await api("/api/schedule/conflicts");
+        $("conflictError").textContent = "";
+      } catch (err) {
+        $("conflictError").textContent = err.message;
+        return;
+      }
+      renderConflicts(data);
+    }
+
+    function conflictCourseCard(c, focusDate) {
+      CONFLICT_COURSES[c.id] = c;
+      const id = Number(c.id);
+      return `
+        <div class="conflict-course">
+          <div><strong>${escapeHtml(c.course_name)}</strong> <span class="sub-text" style="display:inline;">#${id}</span></div>
+          <div>老師：${escapeHtml(c.teacher_name)}</div>
+          ${renderWhen(c)}
+          <div style="margin-top:4px;">${renderResult(c)}</div>
+          <div class="conflict-actions">
+            <button class="btn btn-sm btn-assign" data-act="assign" data-id="${id}">指定教室</button>
+            <button class="btn btn-sm btn-ghost" data-act="goto" data-date="${escapeHtml(focusDate)}">在週課表查看</button>
+          </div>
+        </div>`;
+    }
+
+    function renderConflicts(data) {
+      CONFLICT_COURSES = {};
+      const sections = [
+        {
+          key: "room", title: "同一間排定教室、時間重疊", hint: "兩門已排定的課程被排在同一間教室的同一時段",
+          items: data.room.map(p => ({ reason: p.reason, courses: p.courses, date: p.overlap_start }))
+        },
+        {
+          key: "teacher", title: "同一位老師、時間重疊", hint: "同一位老師同時段有兩門課",
+          items: data.teacher.map(p => ({ reason: p.reason, courses: p.courses, date: p.overlap_start }))
+        },
+        {
+          key: "booking", title: "排定教室與借用重疊", hint: "已排定的課程與模組二已核准／借出中的借用撞到",
+          items: data.booking.map(b => ({ reason: b.reason, courses: [b.course], date: b.overlap_start }))
+        },
+        {
+          key: "unassignable", title: "志願皆衝突、無法排定", hint: "可改用「指定教室」手動排定，或調整課程時間",
+          items: data.unassignable.map(u => ({ reason: u.reason, courses: [u.course], date: u.overlap_start }))
+        }
+      ];
+      const total = sections.reduce((n, s) => n + s.items.length, 0);
+      $("conflictCount").textContent = total ? String(total) : "";
+      $("conflictSummary").innerHTML = sections.map(s =>
+        `<a href="#conflict-${s.key}" class="${s.items.length ? "" : "zero"}">${escapeHtml(s.title)}<strong>${s.items.length}</strong></a>`
+      ).join("");
+
+      if (!total) {
+        $("conflictBody").innerHTML = `<div class="empty-state">目前沒有任何衝突的課程 🎉</div>`;
+        return;
+      }
+      $("conflictBody").innerHTML = sections.filter(s => s.items.length).map(s => `
+        <div class="conflict-section" id="conflict-${s.key}">
+          <h3>${escapeHtml(s.title)}（${s.items.length}）<span class="sub-text">${escapeHtml(s.hint)}</span></h3>
+          ${s.items.map(item => `
+            <div class="conflict-item">
+              <div class="conflict-reason">⚠ ${escapeHtml(item.reason)}</div>
+              <div class="conflict-courses ${item.courses.length === 1 ? "single" : ""}">
+                ${item.courses.map(c => conflictCourseCard(c, item.date)).join(`<div class="conflict-vs">⇄</div>`)}
+              </div>
+            </div>`).join("")}
+        </div>`).join("");
+    }
+
+    function setupConflicts() {
+      $("btnReloadConflicts").addEventListener("click", loadConflicts);
+      $("conflictBody").addEventListener("click", e => {
+        const btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        if (btn.dataset.act === "assign") {
+          const c = CONFLICT_COURSES[Number(btn.dataset.id)];
+          if (c) openAssign(c);
+        } else if (btn.dataset.act === "goto") {
+          showTab("calendar");
+          if (calendar) calendar.gotoDate(btn.dataset.date);
+        }
+      });
+      loadConflicts();   // 先載入一次，讓分頁籤顯示衝突數量
+    }
+
+    // 課程有變動後，重新載入清單與衝突數量
+    async function afterChange() {
+      await loadCourses();
+      if (IS_ADMIN) await loadConflicts();
+    }
+
     // ---------------- 初始化 ----------------
     async function init() {
       try {
@@ -1056,6 +1226,7 @@
       }
       setupCalendarControls();
       if (CAN_EDIT) setupCourseForm();
+      if (IS_ADMIN) setupConflicts();
       showTab(document.querySelector(".tab-btn").dataset.tab);
     }
 

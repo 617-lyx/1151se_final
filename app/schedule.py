@@ -724,6 +724,69 @@ def auto_assign(request: Request):
 
 
 # ---------------------------------------------------------------------------
+# 管理員：時間衝突課程清單
+# ---------------------------------------------------------------------------
+WEEKDAY_TEXT = "日一二三四五六"
+
+
+def _overlap_text(a, b, d_start: date, d_end: date) -> str:
+    """描述兩門課撞到的日期與時段，例如「2026-12-16～2026-12-30 每週三 10:00-11:00」。"""
+    s = max(a["start_time"], b["start_time"])
+    e = min(a["end_time"], b["end_time"])
+    if d_start == d_end:
+        when = f"{d_start}（{WEEKDAY_TEXT[d_start.isoweekday() % 7]}）"
+    else:
+        when = f"{d_start}～{d_end} 每週{WEEKDAY_TEXT[d_start.isoweekday() % 7]}"
+    return f"{when} {_hm(s)}-{_hm(e)}"
+
+
+@router.get("/api/schedule/conflicts")
+def list_conflicts(request: Request):
+    user = require_admin(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        conflicts = compute_conflicts(cur)
+        ids = {p["a_id"] for p in conflicts["room"] + conflicts["teacher"]} | \
+              {p["b_id"] for p in conflicts["room"] + conflicts["teacher"]} | \
+              {b["course_id"] for b in conflicts["booking"]} | set(conflicts["unassignable"])
+        courses = {}
+        if ids:
+            cur.execute(COURSE_SELECT + " WHERE c.id = ANY(%s)", (list(ids),))
+            courses = {c["id"]: c for c in cur.fetchall()}
+
+    def pair(p, reason):
+        a, b = courses[p["a_id"]], courses[p["b_id"]]
+        return {
+            "courses": [present(user, a), present(user, b)],
+            "overlap_start": p["overlap_start"],
+            "overlap_end": p["overlap_end"],
+            "reason": f"{reason}：{_overlap_text(a, b, p['overlap_start'], p['overlap_end'])} 時段重疊",
+        }
+
+    room = [pair(p, f"同一間排定教室 {p['room_code']}") for p in conflicts["room"]]
+    teacher = [pair(p, f"同一位老師 {p['teacher_name']}") for p in conflicts["teacher"]]
+    booking = []
+    for b in conflicts["booking"]:
+        c = courses[b["course_id"]]
+        booking.append({
+            "course": present(user, c),
+            "booking": {"id": b["booking_id"], "booking_date": b["booking_date"],
+                        "start_time": b["start_time"], "end_time": b["end_time"],
+                        "status": b["booking_status"], "user_name": b["user_name"]},
+            "overlap_start": b["booking_date"],
+            "reason": (f"排定教室 {b['room_code']} 與借用 #{b['booking_id']}（{b['user_name']}，"
+                       f"{'已核准' if b['booking_status'] == 'approved' else '借出中'}）"
+                       f"在 {b['booking_date']} {_hm(max(c['start_time'], b['start_time']))}-"
+                       f"{_hm(min(c['end_time'], b['end_time']))} 重疊"),
+        })
+    unassignable = [
+        {"course": present(user, courses[cid]), "overlap_start": courses[cid]["course_date"],
+         "reason": "所有教室志願在該時段皆已被佔用，無法排定"}
+        for cid in conflicts["unassignable"]
+    ]
+    return {"room": room, "teacher": teacher, "booking": booking, "unassignable": unassignable}
+
+
+# ---------------------------------------------------------------------------
 # 管理員：在週日曆拖曳課程（修改日期與時間）
 # ---------------------------------------------------------------------------
 @router.patch("/api/schedule/courses/{course_id}/time")
