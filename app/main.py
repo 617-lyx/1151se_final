@@ -103,12 +103,13 @@ except ImportError:
 app.include_router(booking_module.router)
 
 
-# ===== 模組三：課程排課與管理（預留位置） =====
-# try:
-#     from app import schedule as schedule_module
-# except ImportError:
-#     import schedule as schedule_module
-# app.include_router(schedule_module.router)
+# ===== 模組三：志願排課 =====
+try:
+    from app import schedule as schedule_module
+except ImportError:
+    import schedule as schedule_module
+
+app.include_router(schedule_module.router)
 
 
 @app.on_event("startup")
@@ -118,3 +119,12 @@ def init_spaces_module():
         spaces_module.ensure_schema()
     except Exception as e:
         print(f"[模組一] 資料表初始化失敗：{e}")
+
+
+@app.on_event("startup")
+def init_schedule_module():
+    # 建立模組三的 courses / course_preferences 資料表（CREATE TABLE IF NOT EXISTS，可重複執行）
+    try:
+        schedule_module.ensure_schema()
+    except Exception as e:
+        print(f"[模組三] 資料表初始化失敗：{e}")

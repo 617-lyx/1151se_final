@@ -1,0 +1,1262 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>志願排課模組</title>
+  <!-- 週日曆：FullCalendar v6（CDN） -->
+  <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+  <style>
+    :root {
+      --bg-color: #f4f6f9;
+      --card-bg: #ffffff;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --text-main: #1e293b;
+      --text-muted: #64748b;
+      --border-color: #e2e8f0;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      margin: 0;
+      padding: 24px 16px 48px;
+    }
+
+    .container { max-width: 1180px; margin: 0 auto; }
+
+    /* 頂部導覽列（與模組二一致） */
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: var(--card-bg);
+      padding: 14px 22px;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      background-color: #f1f5f9;
+      color: #334155;
+      text-decoration: none;
+      border-radius: 8px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      transition: background-color 0.2s;
+    }
+    .back-btn:hover { background-color: #e2e8f0; }
+
+    .user-info { font-size: 0.92rem; color: var(--text-muted); }
+
+    .user-badge {
+      background-color: #e0f2fe;
+      color: #0369a1;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: bold;
+      margin-left: 6px;
+    }
+
+    .page-header { margin-bottom: 20px; }
+    .page-header h1 { margin: 0 0 6px; font-size: 1.75rem; color: #0f172a; }
+    .page-header p { margin: 0; color: var(--text-muted); font-size: 0.95rem; }
+
+    /* 分頁籤 */
+    .tabs { display: flex; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
+    .tab-btn {
+      padding: 9px 18px;
+      border: 1px solid var(--border-color);
+      background: #fff;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: #475569;
+      cursor: pointer;
+    }
+    .tab-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .grid-two {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 900px) { .grid-two { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--card-bg);
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+      padding: 22px 24px;
+      border: 1px solid var(--border-color);
+      margin-bottom: 20px;
+    }
+
+    .card h2 {
+      margin: 0 0 16px;
+      font-size: 1.15rem;
+      color: #1e293b;
+      padding-bottom: 10px;
+      border-bottom: 2px solid #f1f5f9;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .form-group { margin-bottom: 14px; }
+    .form-label {
+      display: block;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: #475569;
+      margin-bottom: 6px;
+    }
+    .required { color: #dc2626; }
+
+    select, input[type="date"], input[type="time"], input[type="text"], textarea {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      color: var(--text-main);
+      background-color: #fff;
+      font-family: inherit;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    select:focus, input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+    textarea { resize: vertical; min-height: 60px; }
+
+    .time-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+    .checkbox-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: #475569;
+      cursor: pointer;
+    }
+    .checkbox-line input { accent-color: var(--primary); width: 16px; height: 16px; margin: 0; }
+
+    .hint { font-size: 0.8rem; color: var(--text-muted); margin-top: 4px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 9px 18px;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.2s, transform 0.1s;
+      font-family: inherit;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background-color: var(--primary); color: #fff; }
+    .btn-primary:hover { background-color: var(--primary-hover); }
+    .btn-block { width: 100%; margin-top: 6px; padding: 11px; }
+    .btn-ghost { background-color: #f1f5f9; color: #334155; }
+    .btn-ghost:hover { background-color: #e2e8f0; }
+    .btn-sm { padding: 5px 11px; font-size: 0.82rem; border-radius: 6px; margin: 2px 4px 2px 0; }
+    .btn-edit { background-color: #0284c7; color: #fff; }
+    .btn-edit:hover { background-color: #0369a1; }
+    .btn-delete { background-color: #ef4444; color: #fff; }
+    .btn-delete:hover { background-color: #dc2626; }
+    .btn-assign { background-color: #16a34a; color: #fff; }
+    .btn-assign:hover { background-color: #15803d; }
+
+    .status-badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .status-pending { background-color: #fef3c7; color: #b45309; }
+    .status-assigned { background-color: #dcfce7; color: #15803d; }
+    .status-unassignable { background-color: #fee2e2; color: #b91c1c; }
+
+    .filter-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .filter-row select { width: auto; min-width: 140px; padding: 6px 10px; font-size: 0.88rem; }
+
+    .table-wrapper { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th {
+      background-color: #f8fafc;
+      color: #475569;
+      font-weight: 700;
+      text-align: left;
+      padding: 11px 12px;
+      border-bottom: 2px solid var(--border-color);
+      white-space: nowrap;
+    }
+    td { padding: 11px 12px; border-bottom: 1px solid var(--border-color); vertical-align: top; }
+    tr:hover td { background-color: #f8fafc; }
+    tr.editing td { background-color: #eff6ff; }
+
+    .sub-text { display: block; font-size: 0.82rem; color: var(--text-muted); margin-top: 3px; }
+    .pref-list { margin: 0; padding-left: 0; list-style: none; }
+    .pref-list li { white-space: nowrap; }
+    .pref-hit { font-weight: 700; color: #15803d; }
+
+    .empty-state {
+      text-align: center;
+      color: var(--text-muted);
+      padding: 24px 12px;
+      font-size: 0.92rem;
+      background-color: #f8fafc;
+      border-radius: 8px;
+    }
+
+    .error-msg, .success-msg {
+      padding: 8px 12px;
+      border-radius: 6px;
+      margin-top: 12px;
+      font-size: 0.88rem;
+      display: none;
+      white-space: pre-line;
+    }
+    .error-msg { color: #dc2626; background-color: #fef2f2; border: 1px solid #fecaca; }
+    .success-msg { color: #15803d; background-color: #f0fdf4; border: 1px solid #bbf7d0; }
+    .error-msg:not(:empty), .success-msg:not(:empty) { display: block; }
+
+    .login-required { text-align: center; padding: 48px 24px; }
+    .login-required h2 { justify-content: center; border: none; }
+
+    /* 自動排定 */
+    .auto-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+    .auto-result {
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      font-size: 0.88rem;
+      background: #f8fafc;
+    }
+    .auto-result h4 { margin: 0 0 6px; font-size: 0.92rem; display: flex; justify-content: space-between; }
+    .auto-result ul { margin: 4px 0 10px; padding-left: 20px; }
+    .auto-result li { margin-bottom: 3px; }
+    .auto-result .ok { color: #15803d; }
+    .auto-result .bad { color: #b91c1c; }
+    .link-btn { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.82rem; }
+
+    /* 週課表 */
+    .cal-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+    .cal-nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .cal-title { margin-left: 10px; font-size: 1.05rem; color: #0f172a; }
+    .cal-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.82rem; color: var(--text-muted); margin-bottom: 10px; }
+    .cal-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .lg { display: inline-block; width: 14px; height: 14px; border-radius: 3px; }
+    .lg-assigned { background: #2563eb; }
+    .lg-pending { background: #cbd5e1; }
+    .lg-unassignable { background: #e2e8f0; border: 2px dashed #ef4444; }
+    #calendar { font-size: 0.85rem; }
+    #calendar .fc-timegrid-slot { height: 1.6em; }
+    #calendar .fc-col-header-cell.is-today { background: #eff6ff; }
+    .lg-conflict { background: #dc2626; }
+    .fc .fc-event.ev-unassignable { border-width: 2px; border-style: dashed; }
+    .fc .fc-event.ev-conflict { box-shadow: 0 0 0 2px #fecaca; }
+    .ev-inner .ev-warn { font-size: 0.75rem; font-weight: 700; }
+    .ev-body .warn { color: #b91c1c; font-weight: 700; }
+    .cal-saving { opacity: 0.6; pointer-events: none; }
+    .ev-inner { padding: 2px 4px; line-height: 1.3; overflow: hidden; cursor: pointer; }
+    .ev-inner .ev-time { font-size: 0.75rem; opacity: 0.85; }
+    .ev-inner .ev-name { font-weight: 700; }
+    .ev-inner .ev-room, .ev-inner .ev-teacher { font-size: 0.78rem; }
+    .ev-body { font-size: 0.92rem; line-height: 1.8; }
+    .ev-body .row-label { color: var(--text-muted); display: inline-block; min-width: 72px; }
+
+    /* 衝突清單 */
+    .tab-count:not(:empty) {
+      display: inline-block;
+      min-width: 20px;
+      padding: 1px 6px;
+      margin-left: 4px;
+      border-radius: 999px;
+      background: #dc2626;
+      color: #fff;
+      font-size: 0.75rem;
+    }
+    .conflict-summary { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .conflict-summary a {
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid var(--border-color);
+      font-size: 0.88rem;
+      color: #334155;
+      text-decoration: none;
+    }
+    .conflict-summary a strong { color: #b91c1c; font-size: 1rem; margin-left: 4px; }
+    .conflict-summary a.zero strong { color: #15803d; }
+    .conflict-section { margin-bottom: 22px; }
+    .conflict-section h3 { font-size: 1rem; margin: 0 0 8px; color: #b91c1c; }
+    .conflict-section h3 .sub-text { display: inline; margin-left: 6px; font-weight: normal; }
+    .conflict-item {
+      border: 1px solid #fecaca;
+      background: #fff7f7;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .conflict-reason { font-weight: 700; color: #991b1b; font-size: 0.9rem; margin-bottom: 8px; }
+    .conflict-courses { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; }
+    .conflict-courses.single { grid-template-columns: 1fr; }
+    .conflict-vs { align-self: center; font-weight: 700; color: #b91c1c; }
+    .conflict-course {
+      background: #fff;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 0.86rem;
+      line-height: 1.6;
+    }
+    .conflict-actions { margin-top: 6px; }
+    @media (max-width: 700px) {
+      .conflict-courses { grid-template-columns: 1fr; }
+      .conflict-vs { justify-self: center; }
+    }
+
+    /* 指定教室對話框 */
+    dialog {
+      border: none;
+      border-radius: 12px;
+      padding: 22px 24px;
+      width: min(440px, 92vw);
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+    }
+    dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
+    dialog h3 { margin: 0 0 12px; font-size: 1.1rem; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- 頂部導覽與目前登入者 -->
+    <div class="top-bar">
+      <a href="/" class="back-btn">← 返回系統首頁</a>
+      <div class="user-info">
+        {% if user %}
+          目前操作帳號：<strong>{{ user.name }}</strong>
+          <span class="user-badge">
+            {% if user.role == 'admin' %}管理員{% elif user.role == 'teacher' %}教師{% else %}學生 / 一般使用者{% endif %}
+          </span>
+        {% else %}
+          尚未登入
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="page-header">
+      <h1>志願排課模組</h1>
+      <p>教師登記課程時段與教室志願，管理員依志願排定教室，並以週課表檢視所有排課狀態。</p>
+    </div>
+
+    {% if not user %}
+      <section class="card login-required">
+        <h2>請先登入</h2>
+        <p style="color: var(--text-muted);">志願排課模組需要登入後才能使用。</p>
+        <a href="/" class="btn btn-primary" style="text-decoration: none;">回首頁登入</a>
+      </section>
+    {% else %}
+
+    <!-- 分頁籤 -->
+    <div class="tabs" id="tabs">
+      {% if user.role in ('teacher', 'admin') %}
+        <button class="tab-btn" data-tab="courses">{% if user.role == 'admin' %}全部課程{% else %}我的課程{% endif %}</button>
+      {% endif %}
+      <button class="tab-btn" data-tab="calendar">週課表</button>
+      {% if user.role == 'admin' %}
+        <button class="tab-btn" data-tab="conflicts">衝突清單 <span id="conflictCount" class="tab-count"></span></button>
+      {% endif %}
+    </div>
+
+    {% if user.role == 'admin' %}
+    <!-- ================= 衝突清單（管理員） ================= -->
+    <div class="tab-panel" id="panel-conflicts">
+      <section class="card">
+        <h2>
+          <span>時間衝突課程清單</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnReloadConflicts">重新整理</button>
+        </h2>
+        <div id="conflictSummary" class="conflict-summary"></div>
+        <div id="conflictError" class="error-msg"></div>
+        <div id="conflictBody"></div>
+      </section>
+    </div>
+    {% endif %}
+
+    <!-- ================= 週課表 ================= -->
+    <div class="tab-panel" id="panel-calendar">
+      <section class="card">
+        <div class="cal-toolbar">
+          <div class="cal-nav">
+            <button type="button" class="btn btn-ghost btn-sm" id="calPrev">‹ 上一週</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="calToday">本週</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="calNext">下一週 ›</button>
+            <strong id="calTitle" class="cal-title"></strong>
+          </div>
+          <div class="filter-row">
+            <select id="calRoom"><option value="">全部教室</option></select>
+            <select id="calTeacher"><option value="">全部老師</option></select>
+          </div>
+        </div>
+        <div class="cal-legend">
+          <span><i class="lg lg-assigned"></i>已排定（顯示排定教室）</span>
+          <span><i class="lg lg-pending"></i>待排定（顯示第一志願）</span>
+          <span><i class="lg lg-unassignable"></i>志願皆衝突，無法排定</span>
+          <span><i class="lg lg-conflict"></i>時間衝突（教室／老師／借用重疊）</span>
+        </div>
+        {% if user.role == 'admin' %}
+        <div class="hint" style="margin: -4px 0 10px;">管理員可以直接拖曳課程改日期與時間，或拖曳課程下緣調整長度，放開後立即存檔。</div>
+        {% endif %}
+        <div id="calError" class="error-msg"></div>
+        <div id="calendar"></div>
+      </section>
+    </div>
+
+    <!-- 課程詳細資訊 -->
+    <dialog id="eventDialog">
+      <h3 id="evTitle"></h3>
+      <div id="evBody" class="ev-body"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="evClose">關閉</button>
+      </div>
+    </dialog>
+
+    {% if user.role in ('teacher', 'admin') %}
+    <!-- ================= 課程清單 ================= -->
+    <div class="tab-panel" id="panel-courses">
+      <div class="grid-two">
+        <!-- 新增／編輯課程表單 -->
+        <section class="card">
+          <h2 id="formTitle">登記新課程</h2>
+          <form id="courseForm" autocomplete="off">
+            <div class="form-group">
+              <label class="form-label" for="fName">課程名稱 <span class="required">*</span></label>
+              <input type="text" id="fName" maxlength="100" required />
+            </div>
+
+            {% if user.role == 'admin' %}
+            <div class="form-group">
+              <label class="form-label" for="fTeacher">授課老師 <span class="required">*</span></label>
+              <select id="fTeacher" required></select>
+              <div class="hint">清單為身分為「教師」的使用者（教師需先以教師身分登入過一次）。</div>
+            </div>
+            {% endif %}
+
+            <div class="form-group">
+              <label class="form-label" for="fDate">上課日期 <span class="required">*</span></label>
+              <input type="date" id="fDate" required />
+            </div>
+
+            <div class="form-group time-row">
+              <div>
+                <label class="form-label" for="fStart">開始時間 <span class="required">*</span></label>
+                <input type="time" id="fStart" value="09:00" min="08:00" max="22:00" step="600" required />
+              </div>
+              <div>
+                <label class="form-label" for="fEnd">結束時間 <span class="required">*</span></label>
+                <input type="time" id="fEnd" value="12:00" min="08:00" max="22:00" step="600" required />
+              </div>
+            </div>
+            <div class="hint" style="margin: -8px 0 12px;">上課時間需介於 08:00 到 22:00。</div>
+
+            <div class="form-group">
+              <label class="checkbox-line"><input type="checkbox" id="fRepeat" /> 每週重複上課</label>
+              <div id="repeatBox" style="display: none; margin-top: 8px;">
+                <label class="form-label" for="fUntil">重複到（含）此日期 <span class="required">*</span></label>
+                <input type="date" id="fUntil" />
+                <div class="hint">從上課日期起每週同一天、同一時段上課，最長一年。</div>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="fPref1">第一志願教室 <span class="required">*</span></label>
+              <select id="fPref1" class="pref-select" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="fPref2">第二志願教室</label>
+              <select id="fPref2" class="pref-select"></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="fPref3">第三志願教室</label>
+              <select id="fPref3" class="pref-select"></select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="fNote">備註</label>
+              <textarea id="fNote" maxlength="500"></textarea>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block" id="btnSubmit">送出課程登記</button>
+            <button type="button" class="btn btn-ghost btn-block" id="btnCancelEdit" style="display: none;">取消編輯</button>
+          </form>
+          <div id="formError" class="error-msg"></div>
+          <div id="formSuccess" class="success-msg"></div>
+        </section>
+
+        <!-- 課程清單 -->
+        <section class="card">
+          <h2>
+            <span>{% if user.role == 'admin' %}所有課程{% else %}我的課程{% endif %}</span>
+            <span class="filter-row">
+              {% if user.role == 'admin' %}
+              <select id="listTeacher"><option value="">全部老師</option></select>
+              {% endif %}
+              <select id="listStatus">
+                <option value="">全部狀態</option>
+                <option value="pending">待排定</option>
+                <option value="assigned">已排定</option>
+                <option value="unassignable">無法排定</option>
+              </select>
+            </span>
+          </h2>
+          {% if user.role == 'admin' %}
+          <div class="auto-bar">
+            <button type="button" class="btn btn-assign" id="btnAutoAssign">依志願自動排定</button>
+            <span class="sub-text" style="margin: 0;">依登記先後處理「待排定」與「無法排定」的課程，依序嘗試第一、二、三志願。</span>
+          </div>
+          <div id="autoResult"></div>
+          {% endif %}
+          <div id="listMsg" class="success-msg"></div>
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>課程</th>
+                  {% if user.role == 'admin' %}<th>老師</th>{% endif %}
+                  <th>上課時間</th>
+                  <th>教室志願</th>
+                  <th>排定結果</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="courseTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if user.role == 'admin' %}
+    <!-- 管理員：手動指定排定教室 -->
+    <dialog id="assignDialog">
+      <h3>指定排定教室</h3>
+      <div id="assignInfo" class="sub-text" style="margin-bottom: 12px;"></div>
+      <label class="form-label" for="assignRoom">排定教室（可選志願以外的教室）</label>
+      <select id="assignRoom"></select>
+      <div id="assignError" class="error-msg"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="assignCancel">取消</button>
+        <button type="button" class="btn btn-primary" id="assignOk">確定</button>
+      </div>
+    </dialog>
+    {% endif %}
+
+    {% endif %}
+  </div>
+
+  {% if user %}
+  <script>
+    const ME = {{ user | tojson }};
+    const IS_ADMIN = ME.role === "admin";
+    const CAN_EDIT = ME.role === "admin" || ME.role === "teacher";
+    const MAX_PREFS = 3;
+    const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
+
+    let ROOMS = [];
+    let TEACHERS = [];
+    let COURSES = [];
+    let editingId = null;
+
+    const $ = id => document.getElementById(id);
+
+    function escapeHtml(text) {
+      const div = document.createElement("div");
+      div.textContent = text ?? "";
+      return div.innerHTML;
+    }
+
+    // 呼叫 API，失敗時丟出帶中文訊息的錯誤（err.status 為 HTTP 狀態碼）
+    async function api(url, options = {}) {
+      const opts = { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } };
+      const res = await fetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        let msg = "操作失敗";
+        if (res.status === 401) msg = "登入已失效，請回首頁重新登入";
+        else if (typeof data.detail === "string") msg = data.detail;
+        else if (Array.isArray(data.detail)) msg = "欄位格式錯誤，請檢查輸入內容";
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    function localDateStr(d) {
+      const pad = n => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+
+    const hm = t => (t || "").slice(0, 5);
+    const weekdayOf = dateStr => WEEKDAYS[new Date(dateStr + "T00:00:00").getDay()];
+
+    function roomLabel(r) {
+      return `${r.room_code} — ${r.room_name ?? r.name}`;
+    }
+
+    // ---------------- 分頁籤 ----------------
+    function showTab(name) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `panel-${name}`));
+      if (name === "calendar") {
+        // 日曆要在容器可見後才建立，尺寸才會正確；切回來時重新載入以反映其他分頁的修改
+        if (!calendar) initCalendar();
+        else { calendar.updateSize(); calendar.refetchEvents(); }
+      } else if (name === "courses" && CAN_EDIT) {
+        loadCourses();
+      } else if (name === "conflicts") {
+        loadConflicts();
+      }
+    }
+    document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+    // ---------------- 顯示格式 ----------------
+    function renderWhen(c) {
+      const time = `${hm(c.start_time)}–${hm(c.end_time)}`;
+      if (c.repeat_weekly) {
+        return `<div><strong>每週${weekdayOf(c.course_date)}</strong> ${escapeHtml(time)}</div>
+                <span class="sub-text">${escapeHtml(c.course_date)} ～ ${escapeHtml(c.repeat_until)}</span>`;
+      }
+      return `<div><strong>${escapeHtml(c.course_date)}（${weekdayOf(c.course_date)}）</strong></div>
+              <span class="sub-text">${escapeHtml(time)}</span>`;
+    }
+
+    function renderPrefs(c) {
+      if (!c.preferences.length) return `<span class="sub-text">（無）</span>`;
+      return `<ul class="pref-list">${c.preferences.map(p => {
+        const hit = c.status === "assigned" && c.assigned_room_id === p.room_id;
+        return `<li class="${hit ? "pref-hit" : ""}">${Number(p.rank)}. ${escapeHtml(p.room_code)}${hit ? " ✓" : ""}</li>`;
+      }).join("")}</ul>`;
+    }
+
+    function renderResult(c) {
+      if (c.status === "assigned") {
+        const room = `${escapeHtml(c.assigned_room_code)}`;
+        const how = c.assigned_rank ? `第 ${Number(c.assigned_rank)} 志願` : "管理員指定";
+        return `<span class="status-badge status-assigned">已排定</span>
+                <span class="sub-text"><strong>${room}</strong>（${how}）</span>`;
+      }
+      if (c.status === "unassignable") {
+        return `<span class="status-badge status-unassignable">無法排定</span>
+                <span class="sub-text">志願教室皆已被佔用</span>`;
+      }
+      return `<span class="status-badge status-pending">待排定</span>`;
+    }
+
+    // ---------------- 課程清單 ----------------
+    async function loadCourses() {
+      const params = new URLSearchParams();
+      if (!IS_ADMIN) params.set("mine", "true");
+      const teacherSel = $("listTeacher");
+      if (teacherSel && teacherSel.value) params.set("teacher_id", teacherSel.value);
+      try {
+        COURSES = await api(`/api/schedule/courses?${params}`);
+      } catch (err) {
+        $("courseTableBody").innerHTML = `<tr><td colspan="6"><div class="error-msg">${escapeHtml(err.message)}</div></td></tr>`;
+        return;
+      }
+      renderCourses();
+    }
+
+    function renderCourses() {
+      const status = $("listStatus").value;
+      const rows = COURSES.filter(c => !status || c.status === status);
+      const cols = IS_ADMIN ? 6 : 5;
+      if (!rows.length) {
+        $("courseTableBody").innerHTML = `<tr><td colspan="${cols}"><div class="empty-state">目前沒有課程</div></td></tr>`;
+        return;
+      }
+      $("courseTableBody").innerHTML = rows.map(c => {
+        const id = Number(c.id);
+        let actions = "";
+        if (c.can_edit) {
+          actions += `<button class="btn btn-sm btn-edit" data-act="edit" data-id="${id}">編輯</button>`;
+          actions += `<button class="btn btn-sm btn-delete" data-act="delete" data-id="${id}">刪除</button>`;
+        }
+        if (IS_ADMIN) {
+          actions += `<button class="btn btn-sm btn-assign" data-act="assign" data-id="${id}">指定教室</button>`;
+        }
+        return `
+          <tr class="${editingId === id ? "editing" : ""}">
+            <td>
+              <strong>${escapeHtml(c.course_name)}</strong>
+              ${c.note ? `<span class="sub-text">備註：${escapeHtml(c.note)}</span>` : ""}
+            </td>
+            ${IS_ADMIN ? `<td>${escapeHtml(c.teacher_name)}</td>` : ""}
+            <td>${renderWhen(c)}</td>
+            <td>${renderPrefs(c)}</td>
+            <td>${renderResult(c)}</td>
+            <td style="white-space: nowrap;">${actions || `<span class="sub-text">—</span>`}</td>
+          </tr>`;
+      }).join("");
+    }
+
+    $("courseTableBody")?.addEventListener("click", e => {
+      const btn = e.target.closest("button[data-act]");
+      if (!btn) return;
+      const course = COURSES.find(c => c.id === Number(btn.dataset.id));
+      if (!course) return;
+      if (btn.dataset.act === "edit") startEdit(course);
+      else if (btn.dataset.act === "delete") deleteCourse(course);
+      else if (btn.dataset.act === "assign") openAssign(course);
+    });
+
+    function flashList(msg) {
+      $("listMsg").textContent = msg;
+      clearTimeout(flashList.t);
+      flashList.t = setTimeout(() => ($("listMsg").textContent = ""), 5000);
+    }
+
+    async function deleteCourse(c) {
+      if (!confirm(`確定要刪除課程「${c.course_name}」嗎？`)) return;
+      try {
+        await api(`/api/schedule/courses/${Number(c.id)}`, { method: "DELETE" });
+        if (editingId === c.id) resetForm();
+        flashList(`已刪除課程「${c.course_name}」`);
+        await afterChange();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    // ---------------- 新增／編輯表單 ----------------
+    function fillRoomSelect(sel, blankText) {
+      sel.innerHTML = `<option value="">${escapeHtml(blankText)}</option>` +
+        ROOMS.map(r => `<option value="${Number(r.id)}">${escapeHtml(roomLabel(r))}</option>`).join("");
+    }
+
+    function resetForm() {
+      editingId = null;
+      $("courseForm").reset();
+      $("fDate").value = localDateStr(new Date());
+      $("fStart").value = "09:00";
+      $("fEnd").value = "12:00";
+      $("repeatBox").style.display = "none";
+      $("formTitle").textContent = "登記新課程";
+      $("btnSubmit").textContent = "送出課程登記";
+      $("btnCancelEdit").style.display = "none";
+      $("formError").textContent = "";
+      renderCourses();
+    }
+
+    function startEdit(c) {
+      editingId = c.id;
+      $("fName").value = c.course_name;
+      if (IS_ADMIN) $("fTeacher").value = String(c.teacher_id);
+      $("fDate").value = c.course_date;
+      $("fStart").value = hm(c.start_time);
+      $("fEnd").value = hm(c.end_time);
+      $("fRepeat").checked = !!c.repeat_weekly;
+      $("fUntil").value = c.repeat_until || "";
+      $("repeatBox").style.display = c.repeat_weekly ? "block" : "none";
+      for (let i = 1; i <= MAX_PREFS; i++) {
+        const p = c.preferences.find(x => x.rank === i);
+        $(`fPref${i}`).value = p ? String(p.room_id) : "";
+      }
+      $("fNote").value = c.note || "";
+      $("formTitle").textContent = `編輯課程 #${Number(c.id)}`;
+      $("btnSubmit").textContent = "儲存修改";
+      $("btnCancelEdit").style.display = "flex";
+      $("formError").textContent = "";
+      $("formSuccess").textContent = c.status !== "pending"
+        ? "提醒：修改日期、時間、重複設定或志願後，排定結果會清空並回到「待排定」。"
+        : "";
+      renderCourses();
+      $("courseForm").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function collectForm() {
+      const prefs = [];
+      for (let i = 1; i <= MAX_PREFS; i++) {
+        const v = $(`fPref${i}`).value;
+        if (v) prefs.push(Number(v));
+      }
+      if (!$("fPref1").value) throw new Error("第一志願為必填");
+      if (new Set(prefs).size !== prefs.length) throw new Error("同一門課的教室志願不可重複");
+      const start = $("fStart").value, end = $("fEnd").value;
+      if (start && end && end <= start) throw new Error("結束時間要晚於開始時間");
+      const repeat = $("fRepeat").checked;
+      const body = {
+        course_name: $("fName").value.trim(),
+        course_date: $("fDate").value || null,
+        start_time: start || null,
+        end_time: end || null,
+        repeat_weekly: repeat,
+        repeat_until: repeat ? ($("fUntil").value || null) : null,
+        preferences: prefs,
+        note: $("fNote").value.trim() || null
+      };
+      if (!body.course_name) throw new Error("課程名稱不可空白");
+      if (IS_ADMIN) body.teacher_id = $("fTeacher").value ? Number($("fTeacher").value) : null;
+      return body;
+    }
+
+    async function submitForm(e) {
+      e.preventDefault();
+      $("formError").textContent = "";
+      $("formSuccess").textContent = "";
+      let body;
+      try {
+        body = collectForm();
+      } catch (err) {
+        $("formError").textContent = err.message;
+        return;
+      }
+      $("btnSubmit").disabled = true;
+      try {
+        if (editingId) {
+          const result = await api(`/api/schedule/courses/${editingId}`, { method: "PUT", body: JSON.stringify(body) });
+          resetForm();
+          $("formSuccess").textContent = result.reset
+            ? "課程已修改。因日期、時間或志願有變更，排定結果已清空，回到「待排定」。"
+            : "課程已修改。";
+        } else {
+          await api("/api/schedule/courses", { method: "POST", body: JSON.stringify(body) });
+          resetForm();
+          $("formSuccess").textContent = "課程已登記！目前狀態為「待排定」，請等待管理員排定教室。";
+        }
+        await afterChange();
+      } catch (err) {
+        $("formError").textContent = err.message;
+      } finally {
+        $("btnSubmit").disabled = false;
+      }
+    }
+
+    // ---------------- 管理員：指定教室 ----------------
+    let assignCourse = null;
+
+    function openAssign(c) {
+      assignCourse = c;
+      const prefIds = new Set(c.preferences.map(p => p.room_id));
+      const prefOpts = c.preferences.map(p =>
+        `<option value="${Number(p.room_id)}">第 ${Number(p.rank)} 志願：${escapeHtml(roomLabel(p))}</option>`).join("");
+      const otherOpts = ROOMS.filter(r => !prefIds.has(r.id)).map(r =>
+        `<option value="${Number(r.id)}">${escapeHtml(roomLabel(r))}</option>`).join("");
+      $("assignRoom").innerHTML =
+        `<option value="">（取消排定，回到待排定）</option>` +
+        `<optgroup label="教室志願">${prefOpts}</optgroup>` +
+        `<optgroup label="其他教室">${otherOpts}</optgroup>`;
+      $("assignRoom").value = c.assigned_room_id ? String(c.assigned_room_id) : (c.preferences[0] ? String(c.preferences[0].room_id) : "");
+      $("assignInfo").innerHTML = `${escapeHtml(c.course_name)}（${escapeHtml(c.teacher_name)}）`;
+      $("assignError").textContent = "";
+      $("assignDialog").showModal();
+    }
+
+    async function submitAssign() {
+      const c = assignCourse;
+      const roomId = $("assignRoom").value ? Number($("assignRoom").value) : null;
+      const send = force => api(`/api/schedule/courses/${Number(c.id)}/assign`, {
+        method: "PUT", body: JSON.stringify({ room_id: roomId, force })
+      });
+      $("assignOk").disabled = true;
+      try {
+        try {
+          await send(false);
+        } catch (err) {
+          if (err.status !== 409) throw err;
+          if (!confirm(`${err.message}\n\n仍要強制指定這間教室嗎？（之後會列在衝突清單中）`)) return;
+          await send(true);
+        }
+        $("assignDialog").close();
+        flashList(roomId ? `已將「${c.course_name}」排定教室` : `已取消「${c.course_name}」的排定`);
+        await afterChange();
+        if (calendar) calendar.refetchEvents();
+      } catch (err) {
+        $("assignError").textContent = err.message;
+      } finally {
+        $("assignOk").disabled = false;
+      }
+    }
+
+    // ---------------- 管理員：依志願自動排定 ----------------
+    async function runAutoAssign() {
+      if (!confirm("確定要依志願自動排定所有「待排定」與「無法排定」的課程嗎？")) return;
+      const btn = $("btnAutoAssign");
+      btn.disabled = true;
+      btn.textContent = "排定中…";
+      try {
+        const r = await api("/api/schedule/auto-assign", { method: "POST" });
+        const okList = r.assigned.map(a =>
+          `<li>${escapeHtml(a.course_name)}（${escapeHtml(a.teacher_name)}）→ <strong>${escapeHtml(a.room_code)}</strong>（第 ${Number(a.rank)} 志願）</li>`
+        ).join("");
+        const badList = r.unassignable.map(u =>
+          `<li>${escapeHtml(u.course_name)}（${escapeHtml(u.teacher_name)}）
+             <ul>${u.reasons.map(x => `<li>${escapeHtml(x)}</li>`).join("")}</ul></li>`
+        ).join("");
+        $("autoResult").innerHTML = `
+          <div class="auto-result">
+            <h4><span>自動排定結果：成功 ${r.assigned.length} 門、無法排定 ${r.unassignable.length} 門</span>
+                <button type="button" class="link-btn" onclick="document.getElementById('autoResult').innerHTML=''">關閉 ✕</button></h4>
+            ${r.assigned.length || r.unassignable.length ? "" : `<div>目前沒有需要排定的課程。</div>`}
+            ${okList ? `<div class="ok"><strong>已排定</strong></div><ul>${okList}</ul>` : ""}
+            ${badList ? `<div class="bad"><strong>志願皆衝突，無法排定</strong></div><ul>${badList}</ul>` : ""}
+          </div>`;
+        await afterChange();
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "依志願自動排定";
+      }
+    }
+
+    // ---------------- 週課表 ----------------
+    let calendar = null;
+    const EVENT_COLORS = {
+      assigned:     { bg: "#2563eb", border: "#1d4ed8", text: "#ffffff" },
+      pending:      { bg: "#cbd5e1", border: "#94a3b8", text: "#334155" },
+      unassignable: { bg: "#e2e8f0", border: "#ef4444", text: "#334155" },
+      conflict:     { bg: "#dc2626", border: "#991b1b", text: "#ffffff" }
+    };
+
+    function roomText(ev) {
+      const c = ev.course;
+      if (c.status === "assigned") return `教室：${c.assigned_room_code}`;
+      const first = ev.first_pref_code ? `第一志願：${ev.first_pref_code}` : "尚無志願";
+      return `${first}（${c.status === "unassignable" ? "無法排定" : "待排定"}）`;
+    }
+
+    function toFcEvent(ev) {
+      const color = ev.conflict ? EVENT_COLORS.conflict : (EVENT_COLORS[ev.course.status] || EVENT_COLORS.pending);
+      const classNames = [`ev-${ev.course.status}`];
+      if (ev.conflict) classNames.push("ev-conflict");
+      return {
+        id: ev.id,
+        start: ev.start,
+        end: ev.end,
+        backgroundColor: color.bg,
+        borderColor: ev.course.status === "unassignable" ? EVENT_COLORS.unassignable.border : color.border,
+        textColor: color.text,
+        classNames,
+        extendedProps: ev
+      };
+    }
+
+    // ---------------- 管理員拖曳（drag & drop / 調整長度） ----------------
+    const pad2 = n => String(n).padStart(2, "0");
+    const timeOf = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    const dayIndex = d => Math.round(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 86400000);
+
+    async function onEventMoved(info) {
+      const ev = info.event.extendedProps;
+      const c = ev.course;
+      const newStart = info.event.start;
+      const newEnd = info.event.end;
+      const oldStart = info.oldEvent.start;
+
+      if (!newEnd || dayIndex(newEnd) !== dayIndex(newStart)) {
+        alert("課程不可跨日");
+        info.revert();
+        return;
+      }
+      const dayDelta = dayIndex(newStart) - dayIndex(oldStart);
+      const startTime = timeOf(newStart);
+      const endTime = timeOf(newEnd);
+
+      if (c.repeat_weekly) {
+        const from = `每週${weekdayOf(c.course_date)} ${hm(c.start_time)}–${hm(c.end_time)}`;
+        const to = `每週${WEEKDAYS[newStart.getDay()]} ${startTime}–${endTime}`;
+        if (!confirm(`「${c.course_name}」是每週重複的課程，整個系列都會一起調整：\n${from} → ${to}\n確定要修改嗎？`)) {
+          info.revert();
+          return;
+        }
+      }
+
+      $("calendar").classList.add("cal-saving");
+      try {
+        const result = await api(`/api/schedule/courses/${Number(c.id)}/time`, {
+          method: "PATCH",
+          body: JSON.stringify({ day_delta: dayDelta, start_time: startTime, end_time: endTime })
+        });
+        if (result.room_released) alert(result.message);
+      } catch (err) {
+        info.revert();
+        alert(`儲存失敗，已還原：${err.message}`);
+      } finally {
+        $("calendar").classList.remove("cal-saving");
+        // 重新載入：每週重複課程的其他週次、衝突標示都可能改變
+        calendar.refetchEvents();
+        loadConflicts();
+      }
+    }
+
+    function fetchEvents(info, success, failure) {
+      const params = new URLSearchParams({ start: localDateStr(info.start), end: localDateStr(info.end) });
+      if ($("calRoom").value) params.set("room_id", $("calRoom").value);
+      if ($("calTeacher").value) params.set("teacher_id", $("calTeacher").value);
+      $("calError").textContent = "";
+      api(`/api/schedule/events?${params}`)
+        .then(list => success(list.map(toFcEvent)))
+        .catch(err => { $("calError").textContent = err.message; failure(err); });
+    }
+
+    function renderEventContent(arg) {
+      const ev = arg.event.extendedProps;
+      return {
+        html: `<div class="ev-inner" title="${escapeHtml(ev.course.course_name)}">
+                 <div class="ev-time">${escapeHtml(arg.timeText)}</div>
+                 <div class="ev-name">${escapeHtml(ev.course.course_name)}</div>
+                 <div class="ev-room">${escapeHtml(roomText(ev))}</div>
+                 <div class="ev-teacher">${escapeHtml(ev.course.teacher_name)}</div>
+                 ${ev.conflict ? `<div class="ev-warn">⚠ ${escapeHtml(ev.conflict_reasons.join("、"))}</div>` : ""}
+               </div>`
+      };
+    }
+
+    function updateCalTitle(info) {
+      const s = info.start;
+      const e = new Date(info.end.getTime() - 86400000);
+      $("calTitle").textContent =
+        `${s.getFullYear()}/${s.getMonth() + 1}/${s.getDate()} – ${e.getMonth() + 1}/${e.getDate()}`;
+    }
+
+    function showEventDetail(fcEvent) {
+      const ev = fcEvent.extendedProps;
+      const c = ev.course;
+      const row = (label, value) => `<div><span class="row-label">${label}</span>${value}</div>`;
+      const when = c.repeat_weekly
+        ? `每週${weekdayOf(c.course_date)} ${hm(c.start_time)}–${hm(c.end_time)}（${escapeHtml(c.course_date)} ～ ${escapeHtml(c.repeat_until)}）`
+        : `${escapeHtml(c.course_date)}（${weekdayOf(c.course_date)}）${hm(c.start_time)}–${hm(c.end_time)}`;
+      const prefs = c.preferences.length
+        ? c.preferences.map(p => `${Number(p.rank)}. ${escapeHtml(p.room_code)}`).join("、")
+        : "（無）";
+      $("evTitle").textContent = c.course_name;
+      $("evBody").innerHTML =
+        row("授課老師", escapeHtml(c.teacher_name)) +
+        row("上課時間", escapeHtml(when)) +
+        row("排定結果", renderResult(c)) +
+        row("教室志願", prefs) +
+        (ev.conflict ? row("衝突", `<span class="warn">${escapeHtml(ev.conflict_reasons.join("、"))}（${escapeHtml(localDateStr(fcEvent.start))} 這次上課）</span>`) : "") +
+        (c.note ? row("備註", escapeHtml(c.note)) : "");
+      $("eventDialog").showModal();
+    }
+
+    function initCalendar() {
+      if (typeof FullCalendar === "undefined") {
+        $("calError").textContent = "無法載入日曆元件（FullCalendar），請確認網路連線後重新整理頁面。";
+        return;
+      }
+      calendar = new FullCalendar.Calendar($("calendar"), {
+        initialView: "timeGridWeek",
+        headerToolbar: false,
+        firstDay: 1,
+        allDaySlot: false,
+        slotMinTime: "08:00:00",
+        slotMaxTime: "22:00:00",
+        slotDuration: "00:30:00",
+        height: "auto",
+        nowIndicator: true,
+        slotLabelFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+        eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+        dayHeaderContent: arg => `${arg.date.getMonth() + 1}/${arg.date.getDate()}（${WEEKDAYS[arg.date.getDay()]}）`,
+        events: fetchEvents,
+        eventContent: renderEventContent,
+        // 只有管理員可以拖曳與調整長度（後端 API 也會再檢查權限）
+        editable: IS_ADMIN,
+        eventStartEditable: IS_ADMIN,
+        eventDurationEditable: IS_ADMIN,
+        snapDuration: "00:10:00",
+        eventDrop: onEventMoved,
+        eventResize: onEventMoved,
+        eventClick: info => showEventDetail(info.event),
+        datesSet: updateCalTitle
+      });
+      calendar.render();
+    }
+
+    function setupCalendarControls() {
+      const roomOpts = ROOMS.map(r => `<option value="${Number(r.id)}">${escapeHtml(roomLabel(r))}</option>`).join("");
+      const teacherOpts = TEACHERS.map(t => `<option value="${Number(t.id)}">${escapeHtml(t.name)}</option>`).join("");
+      $("calRoom").innerHTML = `<option value="">全部教室</option>` + roomOpts;
+      $("calTeacher").innerHTML = `<option value="">全部老師</option>` + teacherOpts;
+      $("calRoom").addEventListener("change", () => calendar && calendar.refetchEvents());
+      $("calTeacher").addEventListener("change", () => calendar && calendar.refetchEvents());
+      $("calPrev").addEventListener("click", () => calendar && calendar.prev());
+      $("calNext").addEventListener("click", () => calendar && calendar.next());
+      $("calToday").addEventListener("click", () => calendar && calendar.today());
+      $("evClose").addEventListener("click", () => $("eventDialog").close());
+    }
+
+    // ---------------- 管理員：衝突清單 ----------------
+    let CONFLICT_COURSES = {};
+
+    async function loadConflicts() {
+      if (!IS_ADMIN) return;
+      let data;
+      try {
+        data = await api("/api/schedule/conflicts");
+        $("conflictError").textContent = "";
+      } catch (err) {
+        $("conflictError").textContent = err.message;
+        return;
+      }
+      renderConflicts(data);
+    }
+
+    function conflictCourseCard(c, focusDate) {
+      CONFLICT_COURSES[c.id] = c;
+      const id = Number(c.id);
+      return `
+        <div class="conflict-course">
+          <div><strong>${escapeHtml(c.course_name)}</strong> <span class="sub-text" style="display:inline;">#${id}</span></div>
+          <div>老師：${escapeHtml(c.teacher_name)}</div>
+          ${renderWhen(c)}
+          <div style="margin-top:4px;">${renderResult(c)}</div>
+          <div class="conflict-actions">
+            <button class="btn btn-sm btn-assign" data-act="assign" data-id="${id}">指定教室</button>
+            <button class="btn btn-sm btn-ghost" data-act="goto" data-date="${escapeHtml(focusDate)}">在週課表查看</button>
+          </div>
+        </div>`;
+    }
+
+    function renderConflicts(data) {
+      CONFLICT_COURSES = {};
+      const sections = [
+        {
+          key: "room", title: "同一間排定教室、時間重疊", hint: "兩門已排定的課程被排在同一間教室的同一時段",
+          items: data.room.map(p => ({ reason: p.reason, courses: p.courses, date: p.overlap_start }))
+        },
+        {
+          key: "teacher", title: "同一位老師、時間重疊", hint: "同一位老師同時段有兩門課",
+          items: data.teacher.map(p => ({ reason: p.reason, courses: p.courses, date: p.overlap_start }))
+        },
+        {
+          key: "booking", title: "排定教室與借用重疊", hint: "已排定的課程與模組二已核准／借出中的借用撞到",
+          items: data.booking.map(b => ({ reason: b.reason, courses: [b.course], date: b.overlap_start }))
+        },
+        {
+          key: "unassignable", title: "志願皆衝突、無法排定", hint: "可改用「指定教室」手動排定，或調整課程時間",
+          items: data.unassignable.map(u => ({ reason: u.reason, courses: [u.course], date: u.overlap_start }))
+        }
+      ];
+      const total = sections.reduce((n, s) => n + s.items.length, 0);
+      $("conflictCount").textContent = total ? String(total) : "";
+      $("conflictSummary").innerHTML = sections.map(s =>
+        `<a href="#conflict-${s.key}" class="${s.items.length ? "" : "zero"}">${escapeHtml(s.title)}<strong>${s.items.length}</strong></a>`
+      ).join("");
+
+      if (!total) {
+        $("conflictBody").innerHTML = `<div class="empty-state">目前沒有任何衝突的課程 🎉</div>`;
+        return;
+      }
+      $("conflictBody").innerHTML = sections.filter(s => s.items.length).map(s => `
+        <div class="conflict-section" id="conflict-${s.key}">
+          <h3>${escapeHtml(s.title)}（${s.items.length}）<span class="sub-text">${escapeHtml(s.hint)}</span></h3>
+          ${s.items.map(item => `
+            <div class="conflict-item">
+              <div class="conflict-reason">⚠ ${escapeHtml(item.reason)}</div>
+              <div class="conflict-courses ${item.courses.length === 1 ? "single" : ""}">
+                ${item.courses.map(c => conflictCourseCard(c, item.date)).join(`<div class="conflict-vs">⇄</div>`)}
+              </div>
+            </div>`).join("")}
+        </div>`).join("");
+    }
+
+    function setupConflicts() {
+      $("btnReloadConflicts").addEventListener("click", loadConflicts);
+      $("conflictBody").addEventListener("click", e => {
+        const btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        if (btn.dataset.act === "assign") {
+          const c = CONFLICT_COURSES[Number(btn.dataset.id)];
+          if (c) openAssign(c);
+        } else if (btn.dataset.act === "goto") {
+          showTab("calendar");
+          if (calendar) calendar.gotoDate(btn.dataset.date);
+        }
+      });
+      loadConflicts();   // 先載入一次，讓分頁籤顯示衝突數量
+    }
+
+    // 課程有變動後，重新載入清單與衝突數量
+    async function afterChange() {
+      await loadCourses();
+      if (IS_ADMIN) await loadConflicts();
+    }
+
+    // ---------------- 初始化 ----------------
+    async function init() {
+      try {
+        [ROOMS, TEACHERS] = await Promise.all([api("/api/schedule/rooms"), api("/api/schedule/teachers")]);
+      } catch (err) {
+        $("calError").textContent = err.message;
+        if ($("formError")) $("formError").textContent = err.message;
+      }
+      setupCalendarControls();
+      if (CAN_EDIT) setupCourseForm();
+      if (IS_ADMIN) setupConflicts();
+      showTab(document.querySelector(".tab-btn").dataset.tab);
+    }
+
+    function setupCourseForm() {
+      fillRoomSelect($("fPref1"), "請選擇教室");
+      fillRoomSelect($("fPref2"), "（不填）");
+      fillRoomSelect($("fPref3"), "（不填）");
+
+      if (IS_ADMIN) {
+        const opts = TEACHERS.map(t => `<option value="${Number(t.id)}">${escapeHtml(t.name)}</option>`).join("");
+        $("fTeacher").innerHTML = `<option value="">請選擇老師</option>` + opts;
+        $("listTeacher").innerHTML = `<option value="">全部老師</option>` + opts;
+        $("listTeacher").addEventListener("change", loadCourses);
+        $("assignCancel").addEventListener("click", () => $("assignDialog").close());
+        $("assignOk").addEventListener("click", submitAssign);
+        $("btnAutoAssign").addEventListener("click", runAutoAssign);
+      }
+
+      $("fRepeat").addEventListener("change", () => {
+        $("repeatBox").style.display = $("fRepeat").checked ? "block" : "none";
+      });
+      $("courseForm").addEventListener("submit", submitForm);
+      $("btnCancelEdit").addEventListener("click", resetForm);
+      $("listStatus").addEventListener("change", renderCourses);
+
+      resetForm();   // 清單會在切到課程分頁時載入
+    }
+
+    init();
+  </script>
+  {% endif %}
+</body>
+</html>
