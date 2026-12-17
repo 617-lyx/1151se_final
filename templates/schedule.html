@@ -355,6 +355,16 @@
     dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
     dialog h3 { margin: 0 0 12px; font-size: 1.1rem; }
     .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+    /* 學生選課 */
+    .enroll-filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .enroll-filters input[type="text"] { width: 240px; padding: 7px 10px; font-size: 0.88rem; }
+    .enroll-filters select { width: auto; min-width: 120px; padding: 6px 10px; font-size: 0.88rem; }
+    .enroll-summary { font-size: 0.88rem; color: var(--text-muted); margin-left: auto; }
+    .btn-drop { background-color: #f1f5f9; color: #b91c1c; border: 1px solid #fecaca; }
+    .btn-drop:hover { background-color: #fee2e2; }
+    .seat-full { color: #b91c1c; font-weight: 700; }
+    .enroll-warn { display: block; font-size: 0.8rem; color: #b45309; margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -389,6 +399,9 @@
 
     <!-- 分頁籤 -->
     <div class="tabs" id="tabs">
+      {% if user.role == 'user' %}
+        <button class="tab-btn" data-tab="enroll">選課</button>
+      {% endif %}
       {% if user.role in ('teacher', 'admin') %}
         <button class="tab-btn" data-tab="courses">{% if user.role == 'admin' %}全部課程{% else %}我的課程{% endif %}</button>
       {% endif %}
@@ -397,6 +410,56 @@
         <button class="tab-btn" data-tab="conflicts">衝突清單 <span id="conflictCount" class="tab-count"></span></button>
       {% endif %}
     </div>
+
+    {% if user.role == 'user' %}
+    <!-- ================= 選課（學生） ================= -->
+    <div class="tab-panel" id="panel-enroll">
+      <section class="card">
+        <h2>
+          <span>選課</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnReloadEnroll">重新整理</button>
+        </h2>
+        <div class="enroll-filters">
+          <input type="text" id="enrollSearch" placeholder="搜尋課程名稱、老師或教室" />
+          <select id="enrollTeacher"><option value="">全部老師</option></select>
+          <select id="enrollWeekday">
+            <option value="">全部星期</option>
+            <option value="1">星期一</option>
+            <option value="2">星期二</option>
+            <option value="3">星期三</option>
+            <option value="4">星期四</option>
+            <option value="5">星期五</option>
+            <option value="6">星期六</option>
+            <option value="0">星期日</option>
+          </select>
+          <select id="enrollShow">
+            <option value="">全部課程</option>
+            <option value="available">只顯示可加選</option>
+            <option value="enrolled">只顯示已選</option>
+          </select>
+          <span id="enrollSummary" class="enroll-summary"></span>
+        </div>
+        <div class="hint" style="margin: -4px 0 10px;">只有已排定教室的課程開放選課；人數上限為排定教室的容量。</div>
+        <div id="enrollError" class="error-msg"></div>
+        <div id="enrollMsg" class="success-msg"></div>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>課程</th>
+                <th>授課老師</th>
+                <th>上課時間</th>
+                <th>教室</th>
+                <th>選課人數</th>
+                <th>選課</th>
+              </tr>
+            </thead>
+            <tbody id="enrollTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+    {% endif %}
 
     {% if user.role == 'admin' %}
     <!-- ================= 衝突清單（管理員） ================= -->
@@ -590,6 +653,7 @@
     const ME = {{ user | tojson }};
     const IS_ADMIN = ME.role === "admin";
     const CAN_EDIT = ME.role === "admin" || ME.role === "teacher";
+    const IS_STUDENT = ME.role === "user";
     const MAX_PREFS = 3;
     const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
@@ -647,6 +711,8 @@
         loadCourses();
       } else if (name === "conflicts") {
         loadConflicts();
+      } else if (name === "enroll" && IS_STUDENT) {
+        loadEnrollCourses();
       }
     }
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -1210,6 +1276,144 @@
       loadConflicts();   // 先載入一次，讓分頁籤顯示衝突數量
     }
 
+    // ---------------- 學生：選課 ----------------
+    let ENROLL_COURSES = [];
+
+    // keepMessage：加選／退選後重新載入時，保留剛剛的成功或錯誤訊息
+    async function loadEnrollCourses(keepMessage = false) {
+      if (keepMessage !== true) $("enrollError").textContent = "";
+      try {
+        ENROLL_COURSES = await api("/api/schedule/enroll/courses");
+      } catch (err) {
+        $("enrollError").textContent = err.message;
+        ENROLL_COURSES = [];
+      }
+      fillEnrollTeachers();
+      renderEnrollCourses();
+    }
+
+    // 老師篩選清單：依目前清單中出現的老師產生，保留原本的選擇
+    function fillEnrollTeachers() {
+      const sel = $("enrollTeacher");
+      const current = sel.value;
+      const teachers = new Map();
+      ENROLL_COURSES.forEach(c => teachers.set(c.teacher_id, c.teacher_name));
+      sel.innerHTML = `<option value="">全部老師</option>` +
+        [...teachers].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "zh-Hant"))
+          .map(([id, name]) => `<option value="${Number(id)}">${escapeHtml(name)}</option>`).join("");
+      if ([...teachers.keys()].some(id => String(id) === current)) sel.value = current;
+    }
+
+    function enrollRoomText(c) {
+      if (c.status !== "assigned") return `<span class="status-badge status-pending">教室待排定</span>`;
+      return `<strong>${escapeHtml(c.assigned_room_code)}</strong>
+              <span class="sub-text">${escapeHtml(c.assigned_room_name || "")}</span>`;
+    }
+
+    function enrollSeatText(c) {
+      const cap = c.room_capacity == null ? "不限" : Number(c.room_capacity);
+      const full = c.is_full && !c.is_enrolled;
+      return `<span class="${full ? "seat-full" : ""}">${Number(c.enrolled_count)} / ${cap}</span>` +
+             (full ? `<span class="sub-text seat-full">已額滿</span>` : "");
+    }
+
+    function enrollActionCell(c) {
+      const id = Number(c.id);
+      if (c.is_enrolled) {
+        return `<span class="status-badge status-assigned">已選</span>
+                <div style="margin-top: 6px;"><button class="btn btn-sm btn-drop" data-act="drop" data-id="${id}">退選</button></div>`;
+      }
+      if (c.is_full) {
+        return `<button class="btn btn-sm btn-primary" disabled>額滿</button>`;
+      }
+      // 與已選課程衝突時仍可按，由後端回覆詳細的衝突說明
+      const warn = c.conflicts.length
+        ? `<span class="enroll-warn">⚠ 與已選的「${escapeHtml(c.conflicts.map(x => x.course_name).join("」、「"))}」時間衝突</span>`
+        : "";
+      return `<button class="btn btn-sm btn-primary" data-act="enroll" data-id="${id}">加選</button>${warn}`;
+    }
+
+    function renderEnrollCourses() {
+      const keyword = $("enrollSearch").value.trim().toLowerCase();
+      const teacher = $("enrollTeacher").value;
+      const weekday = $("enrollWeekday").value;
+      const show = $("enrollShow").value;
+      const rows = ENROLL_COURSES.filter(c => {
+        if (keyword) {
+          const text = [c.course_name, c.teacher_name, c.assigned_room_code, c.assigned_room_name].join(" ").toLowerCase();
+          if (!text.includes(keyword)) return false;
+        }
+        if (teacher && String(c.teacher_id) !== teacher) return false;
+        if (weekday !== "" && String(new Date(c.course_date + "T00:00:00").getDay()) !== weekday) return false;
+        if (show === "available" && !c.can_enroll) return false;
+        if (show === "enrolled" && !c.is_enrolled) return false;
+        return true;
+      });
+
+      const enrolledCount = ENROLL_COURSES.filter(c => c.is_enrolled).length;
+      $("enrollSummary").textContent = `已選 ${enrolledCount} 門課・共列出 ${rows.length} 門`;
+
+      if (!rows.length) {
+        $("enrollTableBody").innerHTML = `<tr><td colspan="6"><div class="empty-state">${
+          ENROLL_COURSES.length ? "沒有符合條件的課程" : "目前沒有開放選課的課程"}</div></td></tr>`;
+        return;
+      }
+      $("enrollTableBody").innerHTML = rows.map(c => `
+        <tr>
+          <td><strong>${escapeHtml(c.course_name)}</strong></td>
+          <td>${escapeHtml(c.teacher_name)}</td>
+          <td>${renderWhen(c)}</td>
+          <td>${enrollRoomText(c)}</td>
+          <td style="white-space: nowrap;">${enrollSeatText(c)}</td>
+          <td>${enrollActionCell(c)}</td>
+        </tr>`).join("");
+    }
+
+    function flashEnroll(msg) {
+      $("enrollError").textContent = "";
+      $("enrollMsg").textContent = msg;
+      clearTimeout(flashEnroll.t);
+      flashEnroll.t = setTimeout(() => ($("enrollMsg").textContent = ""), 5000);
+    }
+
+    async function enrollCourse(c, btn) {
+      btn.disabled = true;
+      $("enrollMsg").textContent = "";
+      try {
+        await api("/api/schedule/enrollments", { method: "POST", body: JSON.stringify({ course_id: Number(c.id) }) });
+        flashEnroll(`已加選「${c.course_name}」`);
+      } catch (err) {
+        $("enrollError").textContent = err.message;
+      }
+      await loadEnrollCourses(true);   // 不論成功與否都重新載入，人數與額滿狀態可能已被其他人改變
+    }
+
+    async function dropCourse(c, btn) {
+      if (!confirm(`確定要退選「${c.course_name}」嗎？`)) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/schedule/enrollments/${Number(c.id)}`, { method: "DELETE" });
+        flashEnroll(`已退選「${c.course_name}」`);
+      } catch (err) {
+        $("enrollError").textContent = err.message;
+      }
+      await loadEnrollCourses(true);
+    }
+
+    function setupEnroll() {
+      $("enrollSearch").addEventListener("input", renderEnrollCourses);
+      ["enrollTeacher", "enrollWeekday", "enrollShow"].forEach(id => $(id).addEventListener("change", renderEnrollCourses));
+      $("btnReloadEnroll").addEventListener("click", loadEnrollCourses);
+      $("enrollTableBody").addEventListener("click", e => {
+        const btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        const c = ENROLL_COURSES.find(x => x.id === Number(btn.dataset.id));
+        if (!c) return;
+        if (btn.dataset.act === "enroll") enrollCourse(c, btn);
+        else if (btn.dataset.act === "drop") dropCourse(c, btn);
+      });
+    }
+
     // 課程有變動後，重新載入清單與衝突數量
     async function afterChange() {
       await loadCourses();
@@ -1227,6 +1431,7 @@
       setupCalendarControls();
       if (CAN_EDIT) setupCourseForm();
       if (IS_ADMIN) setupConflicts();
+      if (IS_STUDENT) setupEnroll();
       showTab(document.querySelector(".tab-btn").dataset.tab);
     }
 
