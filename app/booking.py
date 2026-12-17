@@ -4,6 +4,7 @@
 功能
 - 需登入後才能申請空間時段與教學器材借用（自動檢查時段重疊）
 - 查詢空間清單與本週借用狀況（若未登入僅顯示提示頁面）
+- 申請人本人或管理員可取消尚在待審核／已核准狀態的預約
 - 管理員（session 中 role == 'admin'）可執行審核（核准/退件）與器材領還（借出/歸還）
 """
 import os
@@ -94,7 +95,9 @@ def get_week(room_code: str, week_start: Optional[date] = None):
             FROM bookings b
             JOIN rooms r ON b.room_id = r.id
             JOIN users u ON b.user_id = u.id
-            WHERE r.room_code = %s AND b.booking_date BETWEEN %s AND %s AND b.status != 'rejected'
+            WHERE r.room_code = %s
+              AND b.booking_date BETWEEN %s AND %s
+              AND b.status NOT IN ('rejected', 'cancelled')
             ORDER BY b.booking_date, b.start_time
             """,
             (room_code, start, end),
@@ -159,6 +162,30 @@ def list_bookings():
             """
         )
         return cur.fetchall()
+
+
+@router.post("/api/bookings/{booking_id}/cancel")
+def cancel_booking(booking_id: int, request: Request):
+    user = require_login(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT user_id, status FROM bookings WHERE id = %s", (booking_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "找不到該筆預約")
+
+        # 僅本人或管理員可取消
+        if row["user_id"] != user["id"] and user.get("role") != "admin":
+            raise HTTPException(403, "權限不足：只能取消自己的預約")
+
+        # 僅待審核或已核准（尚未借出）的預約可取消
+        if row["status"] not in ("pending", "approved"):
+            raise HTTPException(400, "僅「待審核」或「已核准」的預約可以取消")
+
+        cur.execute(
+            "UPDATE bookings SET status = 'cancelled' WHERE id = %s",
+            (booking_id,),
+        )
+        return {"id": booking_id, "status": "cancelled"}
 
 
 # ---------------------------------------------------------------------------

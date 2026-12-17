@@ -219,6 +219,62 @@
       margin: 0;
     }
 
+    /* 篩選工具列 */
+    .filter-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .filter-btn {
+      padding: 6px 12px;
+      border: 1px solid #cbd5e1;
+      background-color: #fff;
+      color: #475569;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .filter-btn:hover {
+      background-color: #f1f5f9;
+      color: #1e293b;
+    }
+
+    .filter-btn.active {
+      background-color: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+
+    .only-mine-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: #334155;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .only-mine-label input[type="checkbox"] {
+      accent-color: var(--primary);
+      width: 15px;
+      height: 15px;
+    }
+
     /* 按鈕樣式 */
     .btn {
       display: inline-flex;
@@ -275,6 +331,9 @@
     .btn-return { background-color: #64748b; color: #fff; }
     .btn-return:hover { background-color: #475569; }
 
+    .btn-cancel { background-color: #e2e8f0; color: #334155; }
+    .btn-cancel:hover { background-color: #cbd5e1; }
+
     /* 本週借用清單 */
     .week-list {
       list-style: none;
@@ -314,11 +373,12 @@
       font-weight: 700;
     }
 
-    .status-pending { background-color: #fef3c7; color: #b45309; }
-    .status-approved { background-color: #dcfce7; color: #15803d; }
-    .status-rejected { background-color: #fee2e2; color: #b91c1c; }
-    .status-borrowed { background-color: #e0f2fe; color: #0369a1; }
-    .status-returned { background-color: #f1f5f9; color: #475569; }
+    .status-pending   { background-color: #fef3c7; color: #b45309; }
+    .status-approved  { background-color: #dcfce7; color: #15803d; }
+    .status-rejected  { background-color: #fee2e2; color: #b91c1c; }
+    .status-borrowed  { background-color: #e0f2fe; color: #0369a1; }
+    .status-returned  { background-color: #f1f5f9; color: #475569; }
+    .status-cancelled { background-color: #e2e8f0; color: #64748b; }
 
     /* 表格樣式 */
     .table-wrapper {
@@ -484,6 +544,27 @@
             3. 借用紀錄與審核進度
           {% endif %}
         </h2>
+
+        <!-- 狀態快速篩選與只看我的申請 -->
+        <div class="filter-bar">
+          <div class="filter-pills" id="statusFilterPills">
+            <button type="button" class="filter-btn active" data-status="all" onclick="setStatusFilter('all')">全部</button>
+            <button type="button" class="filter-btn" data-status="pending" onclick="setStatusFilter('pending')">待審核</button>
+            <button type="button" class="filter-btn" data-status="approved" onclick="setStatusFilter('approved')">已核准</button>
+            <button type="button" class="filter-btn" data-status="borrowed" onclick="setStatusFilter('borrowed')">借出中</button>
+            <button type="button" class="filter-btn" data-status="returned" onclick="setStatusFilter('returned')">已歸還</button>
+            <button type="button" class="filter-btn" data-status="cancelled" onclick="setStatusFilter('cancelled')">已取消</button>
+            <button type="button" class="filter-btn" data-status="rejected" onclick="setStatusFilter('rejected')">已退件</button>
+          </div>
+
+          {% if user.role != 'admin' %}
+          <label class="only-mine-label">
+            <input type="checkbox" id="onlyMineCheck" onchange="renderBookingsTable()" />
+            只看我的申請
+          </label>
+          {% endif %}
+        </div>
+
         <div class="table-wrapper">
           <table>
             <thead>
@@ -494,7 +575,7 @@
                 <th>日期與時段</th>
                 <th>借用物品</th>
                 <th>狀態與備註</th>
-                <th>{% if user.role == 'admin' %}管理操作{% else %}審核進度{% endif %}</th>
+                <th>{% if user.role == 'admin' %}管理操作{% else %}操作 / 進度{% endif %}</th>
               </tr>
             </thead>
             <tbody id="historyTableBody"></tbody>
@@ -510,17 +591,22 @@
     const CURRENT_USER_ID = {{ user.id if user else 1 }};
     const IS_ADMIN = {{ 'true' if user and user.role == 'admin' else 'false' }};
 
+    // 前端篩選狀態與快取資料
+    let ALL_BOOKINGS = [];
+    let CURRENT_STATUS_FILTER = "all";
+
     const bDateInput = document.getElementById("bDate");
     if (bDateInput) {
       bDateInput.value = new Date().toISOString().slice(0, 10);
     }
 
     const STATUS_MAP = {
-      pending:  { text: "待審核", cls: "status-pending" },
-      approved: { text: "已核准", cls: "status-approved" },
-      rejected: { text: "已退件", cls: "status-rejected" },
-      borrowed: { text: "借出中", cls: "status-borrowed" },
-      returned: { text: "已歸還", cls: "status-returned" }
+      pending:   { text: "待審核", cls: "status-pending" },
+      approved:  { text: "已核准", cls: "status-approved" },
+      rejected:  { text: "已退件", cls: "status-rejected" },
+      borrowed:  { text: "借出中", cls: "status-borrowed" },
+      returned:  { text: "已歸還", cls: "status-returned" },
+      cancelled: { text: "已取消", cls: "status-cancelled" }
     };
 
     function renderStatusBadge(status) {
@@ -534,81 +620,67 @@
       return div.innerHTML;
     }
 
-    async function init() {
-      try {
-        const select = document.getElementById("roomSelect");
-        // 僅一般使用者頁面有教室選單，管理員無需載入教室下拉選單
-        if (select) {
-          const res = await fetch("/api/rooms");
-          if (!res.ok) throw new Error("無法載入空間清單");
-          const rooms = await res.json();
-          select.innerHTML = rooms
-            .map(r => `<option value="${escapeHtml(r.room_code)}">${escapeHtml(r.room_code)} — ${escapeHtml(r.name)}</option>`)
-            .join("");
-        }
-        await loadAll();
-      } catch (err) {
-        const weekList = document.getElementById("weekList");
-        if (weekList) {
-          weekList.innerHTML = `<li class="error-msg" style="display:block;">${escapeHtml(err.message)}</li>`;
-        }
-      }
+    function setStatusFilter(status) {
+      CURRENT_STATUS_FILTER = status;
+      document.querySelectorAll("#statusFilterPills .filter-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.status === status);
+      });
+      renderBookingsTable();
     }
 
-    async function loadAll() {
-      const select = document.getElementById("roomSelect");
-      const weekList = document.getElementById("weekList");
-
-      // 若畫面上有教室選單（非管理員），才載入本週該空間借用狀況
-      if (select && weekList && select.value) {
-        const weekRes = await fetch(`/api/week?room_code=${encodeURIComponent(select.value)}`);
-        const week = weekRes.ok ? await weekRes.json() : [];
-        weekList.innerHTML =
-          week.length
-            ? week.map(w => `
-                <li class="week-item">
-                  <div>
-                    <strong>${escapeHtml(w.booking_date)}</strong>
-                    <span style="color:#475569; margin-left:6px;">
-                      ${escapeHtml((w.start_time || "").slice(0, 5))} - ${escapeHtml((w.end_time || "").slice(0, 5))}
-                    </span>
-                    <div style="font-size:0.83rem; color:#64748b; margin-top:2px;">申請人：${escapeHtml(w.user_name)}</div>
-                  </div>
-                  ${renderStatusBadge(w.status)}
-                </li>`
-              ).join("")
-            : `<li class="empty-state">本週尚無借用登記</li>`;
-      }
-
-      // 載入所有借用紀錄表格（管理員與一般使用者皆會載入）
-      const listRes = await fetch("/api/bookings");
-      const list = listRes.ok ? await listRes.json() : [];
+    function renderBookingsTable() {
       const tableBody = document.getElementById("historyTableBody");
       if (!tableBody) return;
 
+      const onlyMineEl = document.getElementById("onlyMineCheck");
+      const onlyMine = onlyMineEl ? onlyMineEl.checked : false;
+
+      const filtered = ALL_BOOKINGS.filter(b => {
+        if (CURRENT_STATUS_FILTER !== "all" && b.status !== CURRENT_STATUS_FILTER) {
+          return false;
+        }
+        if (onlyMine && Number(b.user_id) !== Number(CURRENT_USER_ID)) {
+          return false;
+        }
+        return true;
+      });
+
       tableBody.innerHTML =
-        list.length
-          ? list.map(b => {
+        filtered.length
+          ? filtered.map(b => {
               const itemsText = Array.isArray(b.items) && b.items.length ? b.items.join("、") : "無";
               const commentHtml = b.review_comment
                 ? `<span class="comment-text">意見：${escapeHtml(b.review_comment)}</span>`
                 : "";
 
-              let actionsHtml = `<span style="color:#94a3b8; font-size:0.85rem;">—</span>`;
+              const isOwner = Number(b.user_id) === Number(CURRENT_USER_ID);
+              const canCancel = (isOwner || IS_ADMIN) && (b.status === "pending" || b.status === "approved");
+
+              let actionsHtml = "";
               if (IS_ADMIN) {
                 if (b.status === "pending") {
-                  actionsHtml = `
+                  actionsHtml += `
                     <button class="btn btn-sm btn-approve" onclick="review(${Number(b.id)}, true)">核准</button>
                     <button class="btn btn-sm btn-reject" onclick="review(${Number(b.id)}, false)">退件</button>`;
                 } else if (b.status === "approved") {
-                  actionsHtml = `
+                  actionsHtml += `
                     <button class="btn btn-sm btn-borrow" onclick="handover(${Number(b.id)}, 'borrow')">註記借出</button>`;
                 } else if (b.status === "borrowed") {
-                  actionsHtml = `
+                  actionsHtml += `
                     <button class="btn btn-sm btn-return" onclick="handover(${Number(b.id)}, 'return')">確認歸還</button>`;
                 }
-              } else if (b.status === "pending") {
-                actionsHtml = `<span style="color:#94a3b8; font-size:0.83rem;">等待管理員審核</span>`;
+              }
+
+              if (canCancel) {
+                actionsHtml += `<button class="btn btn-sm btn-cancel" onclick="cancelBooking(${Number(b.id)})">取消</button>`;
+              }
+
+              if (!actionsHtml) {
+                if (!IS_ADMIN && b.status === "pending") {
+                  actionsHtml = `<span style="color:#94a3b8; font-size:0.83rem;">等待管理員審核</span>`;
+                } else {
+                  actionsHtml = `<span style="color:#94a3b8; font-size:0.85rem;">—</span>`;
+                }
               }
 
               return `
@@ -630,7 +702,56 @@
                   <td style="white-space: nowrap;">${actionsHtml}</td>
                 </tr>`;
             }).join("")
-          : `<tr><td colspan="7" class="empty-state">目前尚無任何借用紀錄</td></tr>`;
+          : `<tr><td colspan="7" class="empty-state">找不到符合篩選條件的借用紀錄</td></tr>`;
+    }
+
+    async function init() {
+      try {
+        const select = document.getElementById("roomSelect");
+        if (select) {
+          const res = await fetch("/api/rooms");
+          if (!res.ok) throw new Error("無法載入空間清單");
+          const rooms = await res.json();
+          select.innerHTML = rooms
+            .map(r => `<option value="${escapeHtml(r.room_code)}">${escapeHtml(r.room_code)} — ${escapeHtml(r.name)}</option>`)
+            .join("");
+        }
+        await loadAll();
+      } catch (err) {
+        const weekList = document.getElementById("weekList");
+        if (weekList) {
+          weekList.innerHTML = `<li class="error-msg" style="display:block;">${escapeHtml(err.message)}</li>`;
+        }
+      }
+    }
+
+    async function loadAll() {
+      const select = document.getElementById("roomSelect");
+      const weekList = document.getElementById("weekList");
+
+      if (select && weekList && select.value) {
+        const weekRes = await fetch(`/api/week?room_code=${encodeURIComponent(select.value)}`);
+        const week = weekRes.ok ? await weekRes.json() : [];
+        weekList.innerHTML =
+          week.length
+            ? week.map(w => `
+                <li class="week-item">
+                  <div>
+                    <strong>${escapeHtml(w.booking_date)}</strong>
+                    <span style="color:#475569; margin-left:6px;">
+                      ${escapeHtml((w.start_time || "").slice(0, 5))} - ${escapeHtml((w.end_time || "").slice(0, 5))}
+                    </span>
+                    <div style="font-size:0.83rem; color:#64748b; margin-top:2px;">申請人：${escapeHtml(w.user_name)}</div>
+                  </div>
+                  ${renderStatusBadge(w.status)}
+                </li>`
+              ).join("")
+            : `<li class="empty-state">本週尚無借用登記</li>`;
+      }
+
+      const listRes = await fetch("/api/bookings");
+      ALL_BOOKINGS = listRes.ok ? await listRes.json() : [];
+      renderBookingsTable();
     }
 
     async function addBooking(e) {
@@ -659,6 +780,17 @@
         return;
       }
       okBox.textContent = "借用申請已送出！目前狀態為「待審核」。";
+      await loadAll();
+    }
+
+    async function cancelBooking(id) {
+      if (!confirm(`確定要取消預約 #${id} 嗎？`)) return;
+      const res = await fetch(`/api/bookings/${id}/cancel`, { method: "POST" });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert(errData.detail || "取消預約失敗");
+        return;
+      }
       await loadAll();
     }
 
