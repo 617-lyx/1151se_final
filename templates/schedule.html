@@ -277,9 +277,9 @@
     .lg-assigned { background: #2563eb; }
     .lg-pending { background: #cbd5e1; }
     .lg-unassignable { background: #e2e8f0; border: 2px dashed #ef4444; }
-    #calendar { font-size: 0.85rem; }
-    #calendar .fc-timegrid-slot { height: 1.6em; }
-    #calendar .fc-col-header-cell.is-today { background: #eff6ff; }
+    #calendar, #myCalendar { font-size: 0.85rem; }
+    #calendar .fc-timegrid-slot, #myCalendar .fc-timegrid-slot { height: 1.6em; }
+    #calendar .fc-col-header-cell.is-today, #myCalendar .fc-col-header-cell.is-today { background: #eff6ff; }
     .lg-conflict { background: #dc2626; }
     .fc .fc-event.ev-unassignable { border-width: 2px; border-style: dashed; }
     .fc .fc-event.ev-conflict { box-shadow: 0 0 0 2px #fecaca; }
@@ -401,6 +401,7 @@
     <div class="tabs" id="tabs">
       {% if user.role == 'user' %}
         <button class="tab-btn" data-tab="enroll">選課</button>
+        <button class="tab-btn" data-tab="mycal">我的課表</button>
       {% endif %}
       {% if user.role in ('teacher', 'admin') %}
         <button class="tab-btn" data-tab="courses">{% if user.role == 'admin' %}全部課程{% else %}我的課程{% endif %}</button>
@@ -459,6 +460,39 @@
         </div>
       </section>
     </div>
+
+    <!-- ================= 我的課表（學生） ================= -->
+    <div class="tab-panel" id="panel-mycal">
+      <section class="card">
+        <div class="cal-toolbar">
+          <div class="cal-nav">
+            <button type="button" class="btn btn-ghost btn-sm" id="myCalPrev">‹ 上一週</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="myCalToday">本週</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="myCalNext">下一週 ›</button>
+            <strong id="myCalTitle" class="cal-title"></strong>
+          </div>
+        </div>
+        <div class="cal-legend">
+          <span><i class="lg lg-assigned"></i>已選課程</span>
+          <span><i class="lg lg-pending"></i>教室待排定</span>
+          <span><i class="lg lg-conflict"></i>與其他已選課程時間衝突</span>
+        </div>
+        <div class="hint" style="margin: -4px 0 10px;">只顯示你已選的課程，點選課程可查看詳細資訊或退選。</div>
+        <div id="myCalError" class="error-msg"></div>
+        <div id="myCalendar"></div>
+      </section>
+    </div>
+
+    <!-- 我的課表：課程詳細資訊 -->
+    <dialog id="myEventDialog">
+      <h3 id="myEvTitle"></h3>
+      <div id="myEvBody" class="ev-body"></div>
+      <div id="myEvError" class="error-msg"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-drop" id="myEvDrop">退選</button>
+        <button type="button" class="btn btn-ghost" id="myEvClose">關閉</button>
+      </div>
+    </dialog>
     {% endif %}
 
     {% if user.role == 'admin' %}
@@ -713,6 +747,9 @@
         loadConflicts();
       } else if (name === "enroll" && IS_STUDENT) {
         loadEnrollCourses();
+      } else if (name === "mycal" && IS_STUDENT) {
+        if (!myCalendar) initMyCalendar();
+        else { myCalendar.updateSize(); myCalendar.refetchEvents(); }
       }
     }
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -1414,6 +1451,130 @@
       });
     }
 
+    // ---------------- 學生：我的課表 ----------------
+    let myCalendar = null;
+    let myEvCourse = null;
+
+    function myRoomText(c) {
+      return c.status === "assigned" ? `教室：${c.assigned_room_code}` : "教室待排定";
+    }
+
+    function toMyFcEvent(ev) {
+      const c = ev.course;
+      const color = ev.conflict ? EVENT_COLORS.conflict
+        : (c.status === "assigned" ? EVENT_COLORS.assigned : EVENT_COLORS.pending);
+      return {
+        id: ev.id,
+        start: ev.start,
+        end: ev.end,
+        backgroundColor: color.bg,
+        borderColor: color.border,
+        textColor: color.text,
+        classNames: ev.conflict ? ["ev-conflict"] : [],
+        extendedProps: ev
+      };
+    }
+
+    function fetchMyEvents(info, success, failure) {
+      const params = new URLSearchParams({ start: localDateStr(info.start), end: localDateStr(info.end) });
+      $("myCalError").textContent = "";
+      api(`/api/schedule/my-events?${params}`)
+        .then(list => success(list.map(toMyFcEvent)))
+        .catch(err => { $("myCalError").textContent = err.message; failure(err); });
+    }
+
+    function renderMyEventContent(arg) {
+      const ev = arg.event.extendedProps;
+      const c = ev.course;
+      return {
+        html: `<div class="ev-inner" title="${escapeHtml(c.course_name)}">
+                 <div class="ev-time">${escapeHtml(arg.timeText)}</div>
+                 <div class="ev-name">${escapeHtml(c.course_name)}</div>
+                 <div class="ev-room">${escapeHtml(myRoomText(c))}</div>
+                 <div class="ev-teacher">${escapeHtml(c.teacher_name)}</div>
+                 ${ev.conflict ? `<div class="ev-warn">⚠ ${escapeHtml(ev.conflict_reasons.join("、"))}</div>` : ""}
+               </div>`
+      };
+    }
+
+    function showMyEventDetail(fcEvent) {
+      const ev = fcEvent.extendedProps;
+      const c = ev.course;
+      myEvCourse = c;
+      const row = (label, value) => `<div><span class="row-label">${label}</span>${value}</div>`;
+      const when = c.repeat_weekly
+        ? `每週${weekdayOf(c.course_date)} ${hm(c.start_time)}–${hm(c.end_time)}（${c.course_date} ～ ${c.repeat_until}）`
+        : `${c.course_date}（${weekdayOf(c.course_date)}）${hm(c.start_time)}–${hm(c.end_time)}`;
+      const room = c.status === "assigned"
+        ? `${escapeHtml(c.assigned_room_code)}${c.assigned_room_name ? `（${escapeHtml(c.assigned_room_name)}）` : ""}`
+        : `<span class="status-badge status-pending">教室待排定</span>`;
+      const cap = c.room_capacity == null ? "不限" : Number(c.room_capacity);
+      $("myEvTitle").textContent = c.course_name;
+      $("myEvBody").innerHTML =
+        row("授課老師", escapeHtml(c.teacher_name)) +
+        row("上課時間", escapeHtml(when)) +
+        row("上課教室", room) +
+        row("選課人數", `${Number(c.enrolled_count)} / ${cap}`) +
+        (ev.conflict ? row("衝突", `<span class="warn">${escapeHtml(ev.conflict_reasons.join("、"))}（${escapeHtml(localDateStr(fcEvent.start))} 這次上課）</span>`) : "");
+      $("myEvError").textContent = "";
+      $("myEvDrop").disabled = false;
+      $("myEventDialog").showModal();
+    }
+
+    async function dropFromMyCalendar() {
+      const c = myEvCourse;
+      if (!c || !confirm(`確定要退選「${c.course_name}」嗎？`)) return;
+      $("myEvDrop").disabled = true;
+      try {
+        await api(`/api/schedule/enrollments/${Number(c.id)}`, { method: "DELETE" });
+        $("myEventDialog").close();
+        myCalendar.refetchEvents();
+      } catch (err) {
+        $("myEvError").textContent = err.message;
+        $("myEvDrop").disabled = false;
+      }
+    }
+
+    function initMyCalendar() {
+      if (typeof FullCalendar === "undefined") {
+        $("myCalError").textContent = "無法載入日曆元件（FullCalendar），請確認網路連線後重新整理頁面。";
+        return;
+      }
+      // 與週課表相同的設定，但不能拖曳
+      myCalendar = new FullCalendar.Calendar($("myCalendar"), {
+        initialView: "timeGridWeek",
+        headerToolbar: false,
+        firstDay: 1,
+        allDaySlot: false,
+        slotMinTime: "08:00:00",
+        slotMaxTime: "22:00:00",
+        slotDuration: "00:30:00",
+        height: "auto",
+        nowIndicator: true,
+        slotLabelFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+        eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+        dayHeaderContent: arg => `${arg.date.getMonth() + 1}/${arg.date.getDate()}（${WEEKDAYS[arg.date.getDay()]}）`,
+        events: fetchMyEvents,
+        eventContent: renderMyEventContent,
+        editable: false,
+        eventClick: info => showMyEventDetail(info.event),
+        datesSet: info => {
+          const s = info.start;
+          const e = new Date(info.end.getTime() - 86400000);
+          $("myCalTitle").textContent = `${s.getFullYear()}/${s.getMonth() + 1}/${s.getDate()} – ${e.getMonth() + 1}/${e.getDate()}`;
+        }
+      });
+      myCalendar.render();
+    }
+
+    function setupMyCalendar() {
+      $("myCalPrev").addEventListener("click", () => myCalendar && myCalendar.prev());
+      $("myCalNext").addEventListener("click", () => myCalendar && myCalendar.next());
+      $("myCalToday").addEventListener("click", () => myCalendar && myCalendar.today());
+      $("myEvClose").addEventListener("click", () => $("myEventDialog").close());
+      $("myEvDrop").addEventListener("click", dropFromMyCalendar);
+    }
+
     // 課程有變動後，重新載入清單與衝突數量
     async function afterChange() {
       await loadCourses();
@@ -1431,7 +1592,7 @@
       setupCalendarControls();
       if (CAN_EDIT) setupCourseForm();
       if (IS_ADMIN) setupConflicts();
-      if (IS_STUDENT) setupEnroll();
+      if (IS_STUDENT) { setupEnroll(); setupMyCalendar(); }
       showTab(document.querySelector(".tab-btn").dataset.tab);
     }
 
