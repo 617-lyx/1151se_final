@@ -130,6 +130,26 @@
       gap: 8px;
     }
 
+    /* 未登入提示卡片 */
+    .login-prompt-card {
+      text-align: center;
+      padding: 64px 24px;
+    }
+
+    .login-prompt-card h2 {
+      justify-content: center;
+      border-bottom: none;
+      padding-bottom: 0;
+      font-size: 1.35rem;
+      margin-bottom: 10px;
+    }
+
+    .login-prompt-card p {
+      color: var(--text-muted);
+      margin: 0 0 24px;
+      font-size: 0.95rem;
+    }
+
     /* 表單元件 */
     .form-group {
       margin-bottom: 14px;
@@ -227,6 +247,13 @@
 
     .btn-primary:hover {
       background-color: var(--primary-hover);
+    }
+
+    .btn-login-link {
+      width: auto;
+      padding: 10px 26px;
+      text-decoration: none;
+      margin-top: 0;
     }
 
     .btn-sm {
@@ -374,7 +401,7 @@
             {% if user.role == 'admin' %}管理員{% elif user.role == 'teacher' %}教師{% else %}學生 / 一般使用者{% endif %}
           </span>
         {% else %}
-          尚未登入（目前以預設測試帳號送出，建議<a href="/" style="color: #2563eb; font-weight: 600;">回首頁登入</a>）
+          尚未登入
         {% endif %}
       </div>
     </div>
@@ -389,87 +416,97 @@
       {% endif %}
     </div>
 
-    <!-- 僅一般使用者／教師顯示「選擇空間」與「登記借用」區塊；管理員直接隱藏 -->
-    {% if not user or user.role != 'admin' %}
-    <div class="grid-two">
-      <!-- 1. 選教室看本週借用 -->
-      <section class="card">
-        <h2>1. 選擇空間與本週借用概況</h2>
-        <div class="form-group">
-          <label class="form-label" for="roomSelect">目標空間 / 教室</label>
-          <select id="roomSelect" onchange="loadAll()"></select>
-        </div>
-        <div class="form-label" style="margin-top: 16px;">本週已登記時段</div>
-        <ul id="weekList" class="week-list"></ul>
+    {% if not user %}
+      <!-- 未登入狀態：置中提示卡片 -->
+      <section class="card login-prompt-card">
+        <h2>請先登入</h2>
+        <p>空間與物品預約借用模組需要登入後才能使用。</p>
+        <a href="/" class="btn btn-primary btn-login-link">回首頁登入</a>
       </section>
-
-      <!-- 2. 登記借用 -->
-      <section class="card">
-        <h2>2. 登記空間與物品借用</h2>
-        <form onsubmit="addBooking(event)">
+    {% else %}
+      <!-- 僅一般使用者／教師顯示「選擇空間」與「登記借用」區塊；管理員直接隱藏 -->
+      {% if user.role != 'admin' %}
+      <div class="grid-two">
+        <!-- 1. 選教室看本週借用 -->
+        <section class="card">
+          <h2>1. 選擇空間與本週借用概況</h2>
           <div class="form-group">
-            <label class="form-label" for="bDate">借用日期</label>
-            <input type="date" id="bDate" required />
+            <label class="form-label" for="roomSelect">目標空間 / 教室</label>
+            <select id="roomSelect" onchange="loadAll()"></select>
           </div>
+          <div class="form-label" style="margin-top: 16px;">本週已登記時段</div>
+          <ul id="weekList" class="week-list"></ul>
+        </section>
 
-          <div class="form-group time-row">
-            <div>
-              <label class="form-label" for="sTime">開始時間</label>
-              <input type="time" id="sTime" value="09:00" required />
+        <!-- 2. 登記借用 -->
+        <section class="card">
+          <h2>2. 登記空間與物品借用</h2>
+          <form onsubmit="addBooking(event)">
+            <div class="form-group">
+              <label class="form-label" for="bDate">借用日期</label>
+              <input type="date" id="bDate" required />
             </div>
-            <div>
-              <label class="form-label" for="eTime">結束時間</label>
-              <input type="time" id="eTime" value="11:00" required />
+
+            <div class="form-group time-row">
+              <div>
+                <label class="form-label" for="sTime">開始時間</label>
+                <input type="time" id="sTime" value="09:00" required />
+              </div>
+              <div>
+                <label class="form-label" for="eTime">結束時間</label>
+                <input type="time" id="eTime" value="11:00" required />
+              </div>
             </div>
-          </div>
 
-          <div class="form-group">
-            <span class="form-label">附帶借用物品（可複選）</span>
-            <div class="checkbox-group">
-              <label class="checkbox-pill"><input type="checkbox" name="item" value="鑰匙" checked /> 鑰匙</label>
-              <label class="checkbox-pill"><input type="checkbox" name="item" value="投影筆" /> 投影筆</label>
-              <label class="checkbox-pill"><input type="checkbox" name="item" value="筆電" /> 筆電</label>
+            <div class="form-group">
+              <span class="form-label">附帶借用物品（可複選）</span>
+              <div class="checkbox-group">
+                <label class="checkbox-pill"><input type="checkbox" name="item" value="鑰匙" checked /> 鑰匙</label>
+                <label class="checkbox-pill"><input type="checkbox" name="item" value="投影筆" /> 投影筆</label>
+                <label class="checkbox-pill"><input type="checkbox" name="item" value="筆電" /> 筆電</label>
+              </div>
             </div>
-          </div>
 
-          <button type="submit" class="btn btn-primary">送出借用申請</button>
-        </form>
-        <div id="formError" class="error-msg"></div>
-        <div id="formSuccess" class="success-msg"></div>
-      </section>
-    </div>
-    {% endif %}
-
-    <!-- 借用紀錄、審核與領還（管理員進入時只會看到這一個主要卡片） -->
-    <section class="card">
-      <h2>
-        {% if user and user.role == 'admin' %}
-          借用申請審核與器材領還清單
-        {% else %}
-          3. 借用紀錄與審核進度
-        {% endif %}
-      </h2>
-      <div class="table-wrapper">
-        <table>
-          <thead>
-            <tr>
-              <th>編號</th>
-              <th>空間</th>
-              <th>借用人</th>
-              <th>日期與時段</th>
-              <th>借用物品</th>
-              <th>狀態與備註</th>
-              <th>{% if user and user.role == 'admin' %}管理操作{% else %}審核進度{% endif %}</th>
-            </tr>
-          </thead>
-          <tbody id="historyTableBody"></tbody>
-        </table>
+            <button type="submit" class="btn btn-primary">送出借用申請</button>
+          </form>
+          <div id="formError" class="error-msg"></div>
+          <div id="formSuccess" class="success-msg"></div>
+        </section>
       </div>
-    </section>
+      {% endif %}
+
+      <!-- 借用紀錄、審核與領還（管理員進入時只會看到這一個主要卡片） -->
+      <section class="card">
+        <h2>
+          {% if user.role == 'admin' %}
+            借用申請審核與器材領還清單
+          {% else %}
+            3. 借用紀錄與審核進度
+          {% endif %}
+        </h2>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>編號</th>
+                <th>空間</th>
+                <th>借用人</th>
+                <th>日期與時段</th>
+                <th>借用物品</th>
+                <th>狀態與備註</th>
+                <th>{% if user.role == 'admin' %}管理操作{% else %}審核進度{% endif %}</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    {% endif %}
   </div>
 
   <script>
-    // 自動帶入首頁登入者的 user_id 與是否為管理員（admin）
+    // 自動帶入首頁登入狀態、user_id 與是否為管理員（admin）
+    const IS_LOGGED_IN = {{ 'true' if user else 'false' }};
     const CURRENT_USER_ID = {{ user.id if user else 1 }};
     const IS_ADMIN = {{ 'true' if user and user.role == 'admin' else 'false' }};
 
@@ -546,7 +583,10 @@
       // 載入所有借用紀錄表格（管理員與一般使用者皆會載入）
       const listRes = await fetch("/api/bookings");
       const list = listRes.ok ? await listRes.json() : [];
-      document.getElementById("historyTableBody").innerHTML =
+      const tableBody = document.getElementById("historyTableBody");
+      if (!tableBody) return;
+
+      tableBody.innerHTML =
         list.length
           ? list.map(b => {
               const itemsText = Array.isArray(b.items) && b.items.length ? b.items.join("、") : "無";
@@ -647,7 +687,9 @@
       await loadAll();
     }
 
-    init();
+    if (IS_LOGGED_IN) {
+      init();
+    }
   </script>
 </body>
 </html>

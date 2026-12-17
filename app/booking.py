@@ -2,8 +2,8 @@
 模組二：空間與物品預約借用模組
 
 功能
-- 查詢空間清單與本週借用狀況（不須登入）
-- 線上申請教室時段與教學器材借用（自動檢查時段重疊）
+- 需登入後才能申請空間時段與教學器材借用（自動檢查時段重疊）
+- 查詢空間清單與本週借用狀況（若未登入僅顯示提示頁面）
 - 管理員（session 中 role == 'admin'）可執行審核（核准/退件）與器材領還（借出/歸還）
 """
 import os
@@ -29,6 +29,13 @@ def get_conn():
     return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
 
 
+def require_login(request: Request):
+    user = request.session.get("user")
+    if not user:
+        raise HTTPException(status_code=401, detail="請先登入後再進行操作")
+    return user
+
+
 def require_admin(request: Request):
     user = request.session.get("user")
     if not user or user.get("role") != "admin":
@@ -41,7 +48,7 @@ def require_admin(request: Request):
 # ---------------------------------------------------------------------------
 class BookingIn(BaseModel):
     room_code: str
-    user_id: int
+    user_id: Optional[int] = None
     booking_date: date
     start_time: time
     end_time: time
@@ -96,7 +103,8 @@ def get_week(room_code: str, week_start: Optional[date] = None):
 
 
 @router.post("/api/bookings")
-def create_booking(data: BookingIn):
+def create_booking(data: BookingIn, request: Request):
+    user = require_login(request)
     if data.end_time <= data.start_time:
         raise HTTPException(400, "結束時間要晚於開始時間")
     with get_conn() as conn, conn.cursor() as cur:
@@ -124,7 +132,7 @@ def create_booking(data: BookingIn):
             INSERT INTO bookings (room_id, user_id, booking_date, start_time, end_time)
             VALUES (%s, %s, %s, %s, %s) RETURNING id
             """,
-            (room["id"], data.user_id, data.booking_date, data.start_time, data.end_time),
+            (room["id"], user["id"], data.booking_date, data.start_time, data.end_time),
         )
         booking_id = cur.fetchone()["id"]
         for item in data.items:
