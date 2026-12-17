@@ -15,6 +15,7 @@ import io
 import math
 import os
 import re
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -33,8 +34,68 @@ TEMPLATE_DIR = BASE_DIR / "templates" if (BASE_DIR / "templates").exists() else 
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 SAMPLE_PANORAMA = BASE_DIR / "static" / "spaces" / "sample_panorama.jpg"
 
-# 平面圖座標系統（每一層樓都是 1000 x 600 的示意圖）
+# 平面圖
+# - 管理學院各樓層使用管院官方樓層導覽圖（https://cm.ncnu.edu.tw/p/406-1066-39100,r1554.php）
+#   座標單位＝官方圖片原始像素（7680 x 4320），map_x / map_y 為教室中心，map_w / map_h 為教室大小
+# - 沒有官方圖的樓層才使用 1000 x 600 的示意圖
 MAP_W, MAP_H = 1000, 600
+PLAN_W, PLAN_H = 7680, 4320
+PLAN_CROP = (213, 612, 5082, 3513)  # 只顯示圖片中的平面圖區域（x, y, 寬, 高），裁掉標題與圖例
+PLAN_BASE = "https://cm.ncnu.edu.tw/var/file/66/1066/img/10/"
+FLOOR_PLANS = {
+    ("管理學院", "B1"): PLAN_BASE + "542966494.png",
+    ("管理學院", "1"): PLAN_BASE + "726046947.png",
+    ("管理學院", "2"): PLAN_BASE + "777272264.png",
+    ("管理學院", "3"): PLAN_BASE + "510566206.png",
+    ("管理學院", "4"): PLAN_BASE + "701063044.png",
+    ("管理學院", "5"): PLAN_BASE + "347424809.png",
+}
+DEFAULT_ROOM_SIZE = (400, 320)  # 管理員在官方平面圖上新增教室時的預設大小
+
+# 各教室在官方平面圖上的位置：(中心 x, 中心 y, 寬, 高)
+OFFICIAL_POSITIONS = {
+    "管B11": (5040, 1597, 415, 820),
+    "管B15": (5040, 3129, 415, 500),
+    "管112": (5040, 2182, 415, 319),
+    "管113": (5040, 2528, 415, 319),
+    "管115": (5040, 2869, 415, 330),
+    "管260": (487, 1338, 442, 676),
+    "管268": (1575, 1472, 1022, 942),
+    "管255": (487, 2528, 442, 319),
+    "管241": (1171, 3853, 671, 436),
+    "管228": (3757, 3853, 468, 436),
+    "管226": (4242, 3853, 468, 436),
+    "管217": (5040, 3505, 415, 229),
+    "管215": (5040, 3042, 415, 676),
+    "管213": (5040, 2528, 415, 319),
+    "管212": (5040, 2182, 415, 319),
+    "管210": (5040, 1698, 415, 330),
+    "管207": (4292, 1716, 335, 367),
+    "管206": (3917, 1716, 383, 367),
+    "管204": (3917, 2182, 383, 319),
+    "管203": (4292, 2182, 335, 319),
+    "管371": (1575, 1472, 1022, 942),
+    "管352": (487, 2962, 442, 516),
+    "管350": (487, 3513, 442, 213),
+    "管331": (3827, 3853, 330, 436),
+    "管329": (4172, 3853, 330, 436),
+    "管328": (4518, 3853, 330, 436),
+    "管320": (5040, 3513, 415, 213),
+    "管316": (5040, 2435, 415, 133),
+    "管312": (5040, 1698, 415, 330),
+    "管305": (3858, 2182, 266, 319),
+    "管457": (487, 2182, 442, 319),
+    "管451": (487, 3513, 442, 213),
+    "管443": (998, 3853, 325, 436),
+    "管432": (3398, 3853, 144, 436),
+    "管431": (3739, 3853, 506, 436),
+    "管429": (4172, 3707, 330, 144),
+    "管428": (4172, 3930, 330, 282),
+    "管427": (4518, 3853, 330, 436),
+    "管406": (4351, 1716, 218, 367),
+    "管405": (4119, 1716, 224, 367),
+    "管5003~5119": (2751, 2536, 4992, 3071),
+}
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_PANORAMA_WIDTH = 4096  # 超過多數手機 WebGL 的貼圖上限會無法顯示，上傳時自動縮小
 
@@ -62,6 +123,14 @@ ALTER TABLE rooms ADD COLUMN IF NOT EXISTS equipment   TEXT;
 ALTER TABLE rooms ADD COLUMN IF NOT EXISTS description TEXT;
 ALTER TABLE rooms ADD COLUMN IF NOT EXISTS map_x       REAL;
 ALTER TABLE rooms ADD COLUMN IF NOT EXISTS map_y       REAL;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS map_w       REAL;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS map_h       REAL;
+
+-- 記錄已執行過的一次性資料調整，確保每個調整只會執行一次
+CREATE TABLE IF NOT EXISTS spaces_migrations (
+    name   VARCHAR(100) PRIMARY KEY,
+    ran_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS room_panoramas (
     room_id    INT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
@@ -109,6 +178,39 @@ def default_positions(codes: list) -> dict:
     return pos
 
 
+def _run_once(cur, name: str) -> bool:
+    """搶到執行權才回傳 True（多位組員同時啟動也只會有一人執行）。"""
+    cur.execute(
+        "INSERT INTO spaces_migrations (name) VALUES (%s) ON CONFLICT DO NOTHING RETURNING name",
+        (name,),
+    )
+    return cur.fetchone() is not None
+
+
+def migrate_20261217_official_plan(cur):
+    """1. 只保留管院教室（刪除教學大樓等非管院空間，連同其預約紀錄）
+    2. 名稱中的「國企系」統一改為「管院」
+    3. 套用官方樓層導覽圖上的教室位置"""
+    cur.execute("SELECT id FROM rooms WHERE room_code NOT LIKE '管%%'")
+    ids = [r["id"] for r in cur.fetchall()]
+    if ids:
+        cur.execute("DELETE FROM bookings WHERE room_id = ANY(%s)", (ids,))  # booking_items 會連帶刪除
+        cur.execute("DELETE FROM rooms WHERE id = ANY(%s)", (ids,))          # 模組三的志願會連帶刪除、排定教室改為空
+    cur.execute(
+        """UPDATE rooms SET name = replace(name, '國企系', '管院'),
+                            room_type = replace(room_type, '國企系', '管院'),
+                            equipment = replace(equipment, '國企系', '管院'),
+                            description = replace(description, '國企系', '管院')
+           WHERE name LIKE '%%國企系%%' OR room_type LIKE '%%國企系%%'
+              OR equipment LIKE '%%國企系%%' OR description LIKE '%%國企系%%'"""
+    )
+    for code, (x, y, w, h) in OFFICIAL_POSITIONS.items():
+        cur.execute(
+            "UPDATE rooms SET map_x=%s, map_y=%s, map_w=%s, map_h=%s WHERE room_code=%s",
+            (x, y, w, h, code),
+        )
+
+
 def ensure_schema():
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(SCHEMA_SQL)
@@ -124,9 +226,15 @@ def ensure_schema():
                 (p["building"], p["floor"], p["room_type"], p["capacity"], r["id"]),
             )
 
-        # 補上尚未定位的平面圖座標
+        # 一次性資料調整
+        if _run_once(cur, "20261217_official_plan"):
+            migrate_20261217_official_plan(cur)
+
+        # 補上尚未定位的平面圖座標（只限沒有官方平面圖的樓層，官方圖由管理員點選位置）
         cur.execute("SELECT DISTINCT building, floor FROM rooms WHERE map_x IS NULL")
         for g in cur.fetchall():
+            if (g["building"], g["floor"]) in FLOOR_PLANS:
+                continue
             cur.execute(
                 "SELECT room_code FROM rooms WHERE building IS NOT DISTINCT FROM %s AND floor IS NOT DISTINCT FROM %s",
                 (g["building"], g["floor"]),
@@ -159,13 +267,39 @@ def sample_panorama():
 # ---------------------------------------------------------------------------
 # 查詢 API（不須登入）
 # ---------------------------------------------------------------------------
+# 台灣時間（固定 UTC+8，不受資料庫或伺服器所在時區影響）
+TW_TZ = timezone(timedelta(hours=8))
+
+# 與模組二共用的 bookings 狀態
+ACTIVE_STATUSES = ("approved", "borrowed")             # 確定會使用該空間
+VISIBLE_STATUSES = ("pending", "approved", "borrowed", "returned")  # 顯示在借用時段表
+
 LIST_SQL = """
 SELECT r.id, r.room_code, r.name, r.building, r.floor, r.room_type, r.capacity,
-       r.equipment, r.description, r.map_x, r.map_y,
-       (p.room_id IS NOT NULL) AS has_panorama
+       r.equipment, r.description, r.map_x, r.map_y, r.map_w, r.map_h,
+       (p.room_id IS NOT NULL) AS has_panorama,
+       cur_b.end_time AS in_use_until,
+       (cur_b.end_time IS NOT NULL) AS in_use,
+       (SELECT count(*) FROM bookings b
+         WHERE b.room_id = r.id AND b.booking_date = %(today)s
+           AND b.status IN ('pending', 'approved', 'borrowed')) AS today_count,
+       (SELECT min(b.start_time) FROM bookings b
+         WHERE b.room_id = r.id AND b.booking_date = %(today)s
+           AND b.status IN ('approved', 'borrowed') AND b.start_time > %(now)s) AS next_start
 FROM rooms r
 LEFT JOIN room_panoramas p ON p.room_id = r.id
+LEFT JOIN LATERAL (
+    SELECT max(b.end_time) AS end_time FROM bookings b
+    WHERE b.room_id = r.id AND b.booking_date = %(today)s
+      AND b.status IN ('approved', 'borrowed')
+      AND b.start_time <= %(now)s AND b.end_time > %(now)s
+) cur_b ON true
 """
+
+
+def now_params() -> dict:
+    now = datetime.now(TW_TZ)
+    return {"today": now.date(), "now": now.time().replace(microsecond=0)}
 
 
 @router.get("/api/spaces")
@@ -175,19 +309,22 @@ def list_spaces(
     room_type: Optional[str] = None,
     min_capacity: Optional[int] = None,
     q: Optional[str] = None,
+    available_now: bool = False,
 ):
-    where, params = [], []
+    where, params = [], now_params()
     if building:
-        where.append("r.building = %s"); params.append(building)
+        where.append("r.building = %(building)s"); params["building"] = building
     if floor:
-        where.append("r.floor = %s"); params.append(floor)
+        where.append("r.floor = %(floor)s"); params["floor"] = floor
     if room_type:
-        where.append("r.room_type = %s"); params.append(room_type)
+        where.append("r.room_type = %(room_type)s"); params["room_type"] = room_type
     if min_capacity:
-        where.append("r.capacity >= %s"); params.append(min_capacity)
+        where.append("r.capacity >= %(min_capacity)s"); params["min_capacity"] = min_capacity
     if q:
-        where.append("(r.room_code ILIKE %s OR r.name ILIKE %s OR r.equipment ILIKE %s OR r.description ILIKE %s)")
-        params += [f"%{q.strip()}%"] * 4
+        where.append("(r.room_code ILIKE %(q)s OR r.name ILIKE %(q)s OR r.equipment ILIKE %(q)s OR r.description ILIKE %(q)s)")
+        params["q"] = f"%{q.strip()}%"
+    if available_now:
+        where.append("cur_b.end_time IS NULL")
     sql = LIST_SQL + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY (r.building <> '管理學院'), r.building, r.floor, r.room_code"
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(sql, params)
@@ -208,17 +345,51 @@ def spaces_meta():
             floors[b].sort(key=lambda f: (0, f) if f.startswith("B") else (1, f))
         cur.execute("SELECT DISTINCT room_type FROM rooms WHERE room_type IS NOT NULL ORDER BY room_type")
         types = [r["room_type"] for r in cur.fetchall()]
-    return {"buildings": buildings, "floors": floors, "types": types, "map": {"w": MAP_W, "h": MAP_H}}
+    plans = {f"{b}|{f}": url for (b, f), url in FLOOR_PLANS.items()}
+    return {
+        "buildings": buildings, "floors": floors, "types": types,
+        "map": {"w": MAP_W, "h": MAP_H},
+        "plan": {"w": PLAN_W, "h": PLAN_H, "crop": PLAN_CROP, "default_size": DEFAULT_ROOM_SIZE, "images": plans},
+    }
 
 
 @router.get("/api/spaces/{room_id}")
 def get_space(room_id: int):
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute(LIST_SQL + " WHERE r.id = %s", (room_id,))
+        cur.execute(LIST_SQL + " WHERE r.id = %(id)s", {**now_params(), "id": room_id})
         row = cur.fetchone()
     if not row:
         raise HTTPException(404, "找不到該空間")
     return row
+
+
+@router.get("/api/spaces/{room_id}/bookings")
+def space_bookings(room_id: int, request: Request, week_start: Optional[date] = None):
+    """某空間一週內的借用時段（資料來自模組二的 bookings 表）。
+    訪客只看得到時段與狀態；登入者才看得到申請人姓名。"""
+    today = datetime.now(TW_TZ).date()
+    start = week_start or (today - timedelta(days=today.weekday()))
+    start = start - timedelta(days=start.weekday())   # 一律對齊到週一
+    end = start + timedelta(days=6)
+    show_name = bool(request.session.get("user"))
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT b.id, b.booking_date, b.start_time, b.end_time, b.status, u.name AS user_name,
+                      COALESCE(array_agg(bi.item_name) FILTER (WHERE bi.item_name IS NOT NULL), '{}') AS items
+               FROM bookings b
+               JOIN users u ON u.id = b.user_id
+               LEFT JOIN booking_items bi ON bi.booking_id = b.id
+               WHERE b.room_id = %s AND b.booking_date BETWEEN %s AND %s
+                 AND b.status IN %s
+               GROUP BY b.id, u.name
+               ORDER BY b.booking_date, b.start_time""",
+            (room_id, start, end, VISIBLE_STATUSES),
+        )
+        rows = cur.fetchall()
+    if not show_name:
+        for r in rows:
+            r["user_name"] = None
+    return {"week_start": start, "week_end": end, "today": today, "bookings": rows}
 
 
 @router.get("/api/spaces/{room_id}/panorama")
@@ -247,8 +418,10 @@ class SpaceIn(BaseModel):
     capacity: Optional[int] = Field(None, ge=0, le=5000)
     equipment: Optional[str] = None
     description: Optional[str] = None
-    map_x: Optional[float] = Field(None, ge=0, le=MAP_W)
-    map_y: Optional[float] = Field(None, ge=0, le=MAP_H)
+    map_x: Optional[float] = Field(None, ge=0, le=PLAN_W)
+    map_y: Optional[float] = Field(None, ge=0, le=PLAN_H)
+    map_w: Optional[float] = Field(None, ge=0, le=PLAN_W)
+    map_h: Optional[float] = Field(None, ge=0, le=PLAN_H)
 
 
 def _clean(data: SpaceIn) -> dict:
@@ -269,9 +442,9 @@ def create_space(data: SpaceIn, request: Request):
         with get_conn() as conn, conn.cursor() as cur:
             cur.execute(
                 """INSERT INTO rooms (room_code, name, building, floor, room_type, capacity,
-                                      equipment, description, map_x, map_y)
+                                      equipment, description, map_x, map_y, map_w, map_h)
                    VALUES (%(room_code)s, %(name)s, %(building)s, %(floor)s, %(room_type)s, %(capacity)s,
-                           %(equipment)s, %(description)s, %(map_x)s, %(map_y)s)
+                           %(equipment)s, %(description)s, %(map_x)s, %(map_y)s, %(map_w)s, %(map_h)s)
                    RETURNING id""",
                 d,
             )
@@ -291,7 +464,7 @@ def update_space(room_id: int, data: SpaceIn, request: Request):
                 """UPDATE rooms SET room_code=%(room_code)s, name=%(name)s, building=%(building)s,
                        floor=%(floor)s, room_type=%(room_type)s, capacity=%(capacity)s,
                        equipment=%(equipment)s, description=%(description)s,
-                       map_x=%(map_x)s, map_y=%(map_y)s
+                       map_x=%(map_x)s, map_y=%(map_y)s, map_w=%(map_w)s, map_h=%(map_h)s
                    WHERE id=%(id)s RETURNING id""",
                 d,
             )
