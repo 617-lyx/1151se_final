@@ -365,6 +365,22 @@
     .btn-drop:hover { background-color: #fee2e2; }
     .seat-full { color: #b91c1c; font-weight: 700; }
     .enroll-warn { display: block; font-size: 0.8rem; color: #b45309; margin-top: 4px; }
+
+    /* 課程異動標示 */
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; margin: 4px 4px 0 0; white-space: nowrap; }
+    .tag-changed { background: #ffedd5; color: #c2410c; }
+    .tag-pending { background: #fef3c7; color: #b45309; }
+    .tag-conflict { background: #fee2e2; color: #b91c1c; }
+    .alert-list { margin: 6px 0 0; padding-left: 18px; font-size: 0.8rem; color: #9a3412; }
+    .alert-list li { margin-bottom: 2px; }
+    tr.row-alert td { background-color: #fff7ed; }
+    .notice-box { border: 1px solid #fed7aa; background: #fff7ed; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.88rem; color: #9a3412; }
+    .notice-box h4 { margin: 0 0 6px; font-size: 0.92rem; }
+    .notice-item { border-top: 1px dashed #fed7aa; padding: 8px 0 4px; }
+    .notice-item:first-of-type { border-top: none; }
+    .btn-ack { background-color: #f97316; color: #fff; }
+    .btn-ack:hover { background-color: #ea580c; }
+    .fc .fc-event.ev-changed { outline: 2px dashed #f97316; outline-offset: -2px; }
   </style>
 </head>
 <body>
@@ -441,6 +457,7 @@
           <span id="enrollSummary" class="enroll-summary"></span>
         </div>
         <div class="hint" style="margin: -4px 0 10px;">只有已排定教室的課程開放選課；人數上限為排定教室的容量。</div>
+        <div id="enrollNotice"></div>
         <div id="enrollError" class="error-msg"></div>
         <div id="enrollMsg" class="success-msg"></div>
         <div class="table-wrapper">
@@ -476,8 +493,10 @@
           <span><i class="lg lg-assigned"></i>已選課程</span>
           <span><i class="lg lg-pending"></i>教室待排定</span>
           <span><i class="lg lg-conflict"></i>與其他已選課程時間衝突</span>
+          <span><i class="lg" style="outline: 2px dashed #f97316; outline-offset: -2px; background: #fff;"></i>此課程已異動（時間或教室改變）</span>
         </div>
         <div class="hint" style="margin: -4px 0 10px;">只顯示你已選的課程，點選課程可查看詳細資訊或退選。</div>
+        <div id="myAlerts"></div>
         <div id="myCalError" class="error-msg"></div>
         <div id="myCalendar"></div>
       </section>
@@ -489,6 +508,7 @@
       <div id="myEvBody" class="ev-body"></div>
       <div id="myEvError" class="error-msg"></div>
       <div class="dialog-actions">
+        <button type="button" class="btn btn-ack" id="myEvAck">我知道了</button>
         <button type="button" class="btn btn-drop" id="myEvDrop">退選</button>
         <button type="button" class="btn btn-ghost" id="myEvClose">關閉</button>
       </div>
@@ -769,6 +789,7 @@
       } else if (name === "mycal" && IS_STUDENT) {
         if (!myCalendar) initMyCalendar();
         else { myCalendar.updateSize(); myCalendar.refetchEvents(); }
+        loadMyAlerts();
       }
     }
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -1416,11 +1437,38 @@
              (full ? `<span class="sub-text seat-full">已額滿</span>` : "");
     }
 
+    // 已選課程是否需要提醒學生（已異動、教室待排定、時間衝突）
+    function hasAlert(c) {
+      return c.is_enrolled && (c.changed || c.room_pending || c.conflicts.length > 0);
+    }
+
+    function enrollTags(c) {
+      if (!c.is_enrolled) return "";
+      let tags = "";
+      if (c.changed) tags += `<span class="tag tag-changed">此課程已異動</span>`;
+      if (c.room_pending) tags += `<span class="tag tag-pending">教室待排定</span>`;
+      if (c.conflicts.length) tags += `<span class="tag tag-conflict">時間衝突</span>`;
+      return tags ? `<div>${tags}</div>` : "";
+    }
+
+    function alertList(c) {
+      if (!c.alerts || !c.alerts.length) return "";
+      return `<ul class="alert-list">${c.alerts.map(a => `<li>${escapeHtml(a)}</li>`).join("")}</ul>`;
+    }
+
+    // 「我知道了」：把異動標示清除（課程時間與教室不會改變，也不會退選）
+    async function ackCourse(c) {
+      await api(`/api/schedule/enrollments/${Number(c.id)}/ack`, { method: "POST" });
+    }
+
     function enrollActionCell(c) {
       const id = Number(c.id);
       if (c.is_enrolled) {
         return `<span class="status-badge status-assigned">已選</span>
-                <div style="margin-top: 6px;"><button class="btn btn-sm btn-drop" data-act="drop" data-id="${id}">退選</button></div>`;
+                <div style="margin-top: 6px;">
+                  ${c.changed ? `<button class="btn btn-sm btn-ack" data-act="ack" data-id="${id}">我知道了</button>` : ""}
+                  <button class="btn btn-sm btn-drop" data-act="drop" data-id="${id}">退選</button>
+                </div>`;
       }
       if (c.is_full) {
         return `<button class="btn btn-sm btn-primary" disabled>額滿</button>`;
@@ -1457,9 +1505,14 @@
           ENROLL_COURSES.length ? "沒有符合條件的課程" : "目前沒有開放選課的課程"}</div></td></tr>`;
         return;
       }
+      const alertCount = ENROLL_COURSES.filter(hasAlert).length;
+      $("enrollNotice").innerHTML = alertCount
+        ? `<div class="notice-box">⚠ 你有 <strong>${alertCount}</strong> 門已選課程有異動、教室待排定或時間衝突（已用橘色底標示），請確認是否需要退選。</div>`
+        : "";
+
       $("enrollTableBody").innerHTML = rows.map(c => `
-        <tr>
-          <td><strong>${escapeHtml(c.course_name)}</strong></td>
+        <tr class="${hasAlert(c) ? "row-alert" : ""}">
+          <td><strong>${escapeHtml(c.course_name)}</strong>${enrollTags(c)}${alertList(c)}</td>
           <td>${escapeHtml(c.teacher_name)}</td>
           <td>${renderWhen(c)}</td>
           <td>${enrollRoomText(c)}</td>
@@ -1499,6 +1552,17 @@
       await loadEnrollCourses(true);
     }
 
+    async function ackFromEnroll(c, btn) {
+      btn.disabled = true;
+      try {
+        await ackCourse(c);
+        flashEnroll(`已確認「${c.course_name}」的異動`);
+      } catch (err) {
+        $("enrollError").textContent = err.message;
+      }
+      await loadEnrollCourses(true);
+    }
+
     function setupEnroll() {
       $("enrollSearch").addEventListener("input", renderEnrollCourses);
       ["enrollTeacher", "enrollWeekday", "enrollShow"].forEach(id => $(id).addEventListener("change", renderEnrollCourses));
@@ -1510,6 +1574,7 @@
         if (!c) return;
         if (btn.dataset.act === "enroll") enrollCourse(c, btn);
         else if (btn.dataset.act === "drop") dropCourse(c, btn);
+        else if (btn.dataset.act === "ack") ackFromEnroll(c, btn);
       });
     }
 
@@ -1532,7 +1597,7 @@
         backgroundColor: color.bg,
         borderColor: color.border,
         textColor: color.text,
-        classNames: ev.conflict ? ["ev-conflict"] : [],
+        classNames: [...(ev.conflict ? ["ev-conflict"] : []), ...(c.changed ? ["ev-changed"] : [])],
         extendedProps: ev
       };
     }
@@ -1554,6 +1619,7 @@
                  <div class="ev-name">${escapeHtml(c.course_name)}</div>
                  <div class="ev-room">${escapeHtml(myRoomText(c))}</div>
                  <div class="ev-teacher">${escapeHtml(c.teacher_name)}</div>
+                 ${c.changed ? `<div class="ev-warn">⚠ 此課程已異動</div>` : ""}
                  ${ev.conflict ? `<div class="ev-warn">⚠ ${escapeHtml(ev.conflict_reasons.join("、"))}</div>` : ""}
                </div>`
       };
@@ -1577,9 +1643,12 @@
         row("上課時間", escapeHtml(when)) +
         row("上課教室", room) +
         row("選課人數", `${Number(c.enrolled_count)} / ${cap}`) +
-        (ev.conflict ? row("衝突", `<span class="warn">${escapeHtml(ev.conflict_reasons.join("、"))}（${escapeHtml(localDateStr(fcEvent.start))} 這次上課）</span>`) : "");
+        (ev.conflict ? row("衝突", `<span class="warn">${escapeHtml(ev.conflict_reasons.join("、"))}（${escapeHtml(localDateStr(fcEvent.start))} 這次上課）</span>`) : "") +
+        (c.alerts.length ? row("注意", `${enrollTags(c)}${alertList(c)}`) : "");
       $("myEvError").textContent = "";
       $("myEvDrop").disabled = false;
+      $("myEvAck").disabled = false;
+      $("myEvAck").style.display = c.changed ? "" : "none";
       $("myEventDialog").showModal();
     }
 
@@ -1590,11 +1659,83 @@
       try {
         await api(`/api/schedule/enrollments/${Number(c.id)}`, { method: "DELETE" });
         $("myEventDialog").close();
-        myCalendar.refetchEvents();
+        refreshMyCalendar();
       } catch (err) {
         $("myEvError").textContent = err.message;
         $("myEvDrop").disabled = false;
       }
+    }
+
+    async function ackFromMyCalendar() {
+      const c = myEvCourse;
+      if (!c) return;
+      $("myEvAck").disabled = true;
+      try {
+        await ackCourse(c);
+        $("myEventDialog").close();
+        refreshMyCalendar();
+      } catch (err) {
+        $("myEvError").textContent = err.message;
+        $("myEvAck").disabled = false;
+      }
+    }
+
+    // 日曆上方：列出有異動／待排定／衝突的已選課程，讓學生決定要不要退選
+    let MY_ALERT_COURSES = [];
+
+    async function loadMyAlerts() {
+      let mine;
+      try {
+        mine = await api("/api/schedule/enrollments/mine");
+      } catch (err) {
+        $("myAlerts").innerHTML = "";
+        $("myCalError").textContent = err.message;
+        return;
+      }
+      MY_ALERT_COURSES = mine.filter(hasAlert);
+      if (!MY_ALERT_COURSES.length) {
+        $("myAlerts").innerHTML = "";
+        return;
+      }
+      $("myAlerts").innerHTML = `
+        <div class="notice-box">
+          <h4>⚠ 以下 ${MY_ALERT_COURSES.length} 門已選課程有異動，請確認是否需要退選</h4>
+          ${MY_ALERT_COURSES.map(c => `
+            <div class="notice-item">
+              <strong>${escapeHtml(c.course_name)}</strong>（${escapeHtml(c.teacher_name)}）${enrollTags(c)}
+              ${alertList(c)}
+              <div style="margin-top: 4px;">
+                ${c.changed ? `<button class="btn btn-sm btn-ack" data-act="ack" data-id="${Number(c.id)}">我知道了</button>` : ""}
+                <button class="btn btn-sm btn-drop" data-act="drop" data-id="${Number(c.id)}">退選</button>
+              </div>
+            </div>`).join("")}
+        </div>`;
+    }
+
+    function refreshMyCalendar() {
+      if (myCalendar) myCalendar.refetchEvents();
+      loadMyAlerts();
+    }
+
+    async function onMyAlertClick(e) {
+      const btn = e.target.closest("button[data-act]");
+      if (!btn) return;
+      const c = MY_ALERT_COURSES.find(x => x.id === Number(btn.dataset.id));
+      if (!c) return;
+      $("myCalError").textContent = "";
+      try {
+        if (btn.dataset.act === "ack") {
+          btn.disabled = true;
+          await ackCourse(c);
+        } else if (btn.dataset.act === "drop") {
+          if (!confirm(`確定要退選「${c.course_name}」嗎？`)) return;
+          btn.disabled = true;
+          await api(`/api/schedule/enrollments/${Number(c.id)}`, { method: "DELETE" });
+        }
+      } catch (err) {
+        $("myCalError").textContent = err.message;
+      }
+      refreshMyCalendar();
     }
 
     function initMyCalendar() {
@@ -1635,6 +1776,8 @@
       $("myCalToday").addEventListener("click", () => myCalendar && myCalendar.today());
       $("myEvClose").addEventListener("click", () => $("myEventDialog").close());
       $("myEvDrop").addEventListener("click", dropFromMyCalendar);
+      $("myEvAck").addEventListener("click", ackFromMyCalendar);
+      $("myAlerts").addEventListener("click", onMyAlertClick);
     }
 
     // 課程有變動後，重新載入清單與衝突數量
