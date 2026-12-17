@@ -40,3 +40,22 @@ CREATE TABLE IF NOT EXISTS course_preferences (
 CREATE INDEX IF NOT EXISTS idx_courses_date      ON courses (course_date);
 CREATE INDEX IF NOT EXISTS idx_courses_room_date ON courses (assigned_room_id, course_date);
 CREATE INDEX IF NOT EXISTS idx_courses_teacher   ON courses (teacher_id);
+
+-- 學生選課（一筆 = 一位學生選了一門課）
+--   只有已排定教室（status = 'assigned'）的課程可以加選；人數上限 = 排定教室的 rooms.capacity（NULL = 不限）
+--   snap_* 為加選當下的課程時間與教室快照：課程之後被改時間／換教室時，與目前值比對即可標示「此課程已異動」
+--   （學生按「我知道了」會把快照更新為目前的值）；課程異動時不會自動退選
+CREATE TABLE IF NOT EXISTS course_enrollments (
+    id                SERIAL PRIMARY KEY,
+    course_id         INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,   -- 課程刪除 → 選課紀錄一併刪除
+    student_id        INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    snap_course_date  DATE NOT NULL,
+    snap_repeat_until DATE,
+    snap_start_time   TIME NOT NULL,
+    snap_end_time     TIME NOT NULL,
+    snap_room_id      INT,                                                     -- 不設外鍵，教室被刪除也不影響選課紀錄
+    CONSTRAINT course_enrollments_uniq UNIQUE (course_id, student_id)        -- 同一門課不可重複選
+);
+
+CREATE INDEX IF NOT EXISTS idx_enroll_student ON course_enrollments (student_id);

@@ -11,7 +11,11 @@
 資料表（啟動時由 ensure_schema() 自動建立，可重複執行；SQL 另存於 db/module3_schedule.sql）
 - courses：課程與排定結果（assigned_room_id / status / assigned_rank）
 - course_preferences：教室志願（course_id, rank, room_id）
+- course_enrollments：學生選課（course_id, student_id, 加選當下的時間／教室快照）
 - 只讀取共用的 users / rooms / bookings，不更動其欄位
+
+學生（role == 'user'）可加選／退選已排定教室的課程，並查看自己的週課表；
+加選時後端檢查重複、時間衝突（含每週重複）與教室容量
 
 教室是否可用 = 該時段沒有「已排定的其他課程」，也沒有模組二「已核准／借出中」的借用
 """
@@ -21,6 +25,7 @@ from datetime import date, time, timedelta
 from typing import List, Optional
 
 import psycopg2
+import psycopg2.errors
 from psycopg2.extras import RealDictCursor
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -38,6 +43,7 @@ DAY_START = time(8, 0)         # 可排課時間範圍（與週日曆顯示範�
 DAY_END = time(22, 0)
 MAX_REPEAT_DAYS = 366          # 每週重複課程最長期間
 ASSIGN_LOCK_KEY = 30001        # 排定教室時使用的 advisory lock，避免同時排定造成重複佔用
+ENROLL_LOCK_KEY = 30002        # 加選時以 (ENROLL_LOCK_KEY, student_id) 上鎖，同一位學生的加選依序處理
 
 
 def get_conn():
@@ -63,6 +69,14 @@ def require_editor(request: Request):
     user = require_login(request)
     if user.get("role") not in ("teacher", "admin"):
         raise HTTPException(403, "權限不足：僅教師或管理員可登記課程")
+    return user
+
+
+def require_student(request: Request):
+    """只有學生（role == 'user'）可以選課。"""
+    user = require_login(request)
+    if user.get("role") != "user":
+        raise HTTPException(403, "權限不足：僅學生可以選課")
     return user
 
 
@@ -108,6 +122,21 @@ CREATE TABLE IF NOT EXISTS course_preferences (
 CREATE INDEX IF NOT EXISTS idx_courses_date      ON courses (course_date);
 CREATE INDEX IF NOT EXISTS idx_courses_room_date ON courses (assigned_room_id, course_date);
 CREATE INDEX IF NOT EXISTS idx_courses_teacher   ON courses (teacher_id);
+
+CREATE TABLE IF NOT EXISTS course_enrollments (
+    id                SERIAL PRIMARY KEY,
+    course_id         INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    student_id        INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    snap_course_date  DATE NOT NULL,
+    snap_repeat_until DATE,
+    snap_start_time   TIME NOT NULL,
+    snap_end_time     TIME NOT NULL,
+    snap_room_id      INT,
+    CONSTRAINT course_enrollments_uniq UNIQUE (course_id, student_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_enroll_student ON course_enrollments (student_id);
 """
 
 
@@ -874,3 +903,321 @@ def assign_room(course_id: int, data: AssignIn, request: Request):
             (data.room_id, rank, course_id),
         )
         return present(user, fetch_course(cur, course_id))
+
+
+# ---------------------------------------------------------------------------
+# 學生選課
+#
+# - 只有已排定教室（status = 'assigned'）且尚未結束的課程可以加選
+# - 人數上限 = 排定教室的 rooms.capacity（NULL = 不限）
+# - 課程之後被改時間、換教室或改回待排定時不會自動退選，
+#   而是比對加選當下的快照（snap_*）標示「此課程已異動」「教室待排定」「時間衝突」
+# ---------------------------------------------------------------------------
+class EnrollIn(BaseModel):
+    course_id: Optional[int] = None
+
+
+# 學生看得到的課程欄位（不含備註與志願），e.* 為目前登入學生自己的選課紀錄（未選則為 NULL）
+STUDENT_COURSE_SELECT = """
+SELECT c.id, c.teacher_id, c.course_name, c.course_date, c.start_time, c.end_time,
+       c.repeat_weekly, c.repeat_until, c.status, c.assigned_room_id,
+       u.name AS teacher_name,
+       ar.room_code AS assigned_room_code, ar.name AS assigned_room_name, ar.capacity AS room_capacity,
+       (SELECT COUNT(*) FROM course_enrollments x WHERE x.course_id = c.id)::int AS enrolled_count,
+       e.id AS enrollment_id, e.created_at AS enrolled_at,
+       e.snap_course_date, e.snap_repeat_until, e.snap_start_time, e.snap_end_time, e.snap_room_id,
+       sr.room_code AS snap_room_code
+FROM courses c
+JOIN users u ON u.id = c.teacher_id
+LEFT JOIN rooms ar ON ar.id = c.assigned_room_id
+LEFT JOIN course_enrollments e ON e.course_id = c.id AND e.student_id = %(sid)s
+LEFT JOIN rooms sr ON sr.id = e.snap_room_id
+"""
+
+STUDENT_COURSE_KEYS = (
+    "id", "teacher_id", "course_name", "course_date", "start_time", "end_time",
+    "repeat_weekly", "repeat_until", "status", "assigned_room_id", "teacher_name",
+    "assigned_room_code", "assigned_room_name", "room_capacity", "enrolled_count",
+)
+
+
+def last_date(course) -> date:
+    return course["repeat_until"] or course["course_date"]
+
+
+def when_text(course_date: date, repeat_until: Optional[date], start_time: time, end_time: time) -> str:
+    """例如「每週三 2026-09-09～2027-01-13 10:00-12:00」或「2026-09-09（三） 10:00-12:00」。"""
+    wd = WEEKDAY_TEXT[course_date.isoweekday() % 7]
+    if repeat_until:
+        return f"每週{wd} {course_date}～{repeat_until} {_hm(start_time)}-{_hm(end_time)}"
+    return f"{course_date}（{wd}） {_hm(start_time)}-{_hm(end_time)}"
+
+
+def course_when(course) -> str:
+    return when_text(course["course_date"], course["repeat_until"], course["start_time"], course["end_time"])
+
+
+def slot_overlap(a, b):
+    """兩門課（含每週重複）實際撞到的日期範圍 (起, 迄)；沒撞到回傳 None。判斷規則同 PAIR_OVERLAP_SQL。"""
+    sa, sb = slot_of(a), slot_of(b)
+    if sa["dow"] != sb["dow"] or not (sa["s"] < sb["e"] and sb["s"] < sa["e"]):
+        return None
+    start, end = max(sa["d_start"], sb["d_start"]), min(sa["d_end"], sb["d_end"])
+    return (start, end) if start <= end else None
+
+
+def conflict_message(course, other, start: date, end: date) -> str:
+    return (f"與已選課程「{other['course_name']}」（{course_when(other)}）時間衝突，"
+            f"重疊時段：{_overlap_text(course, other, start, end)}")
+
+
+def student_course(row, my_courses: list, today: date) -> dict:
+    """整理成學生看到的課程資料，並加上選課狀態與異動標示。my_courses = 自己已選的所有課程。"""
+    r = {k: row[k] for k in STUDENT_COURSE_KEYS}
+    cap, count = row["room_capacity"], row["enrolled_count"]
+    enrolled = row["enrollment_id"] is not None
+    r["is_enrolled"] = enrolled
+    r["enrolled_at"] = row["enrolled_at"]
+    r["is_open"] = row["status"] == "assigned" and last_date(row) >= today
+    r["is_full"] = cap is not None and count >= cap
+    r["over_capacity"] = cap is not None and count > cap
+
+    conflicts = []
+    for other in my_courses:
+        if other["id"] == row["id"]:
+            continue
+        ov = slot_overlap(row, other)
+        if ov:
+            conflicts.append({
+                "course_id": other["id"], "course_name": other["course_name"],
+                "overlap_start": ov[0], "overlap_end": ov[1],
+                "message": conflict_message(row, other, ov[0], ov[1]),
+            })
+    r["conflicts"] = conflicts
+
+    alerts = []
+    if enrolled:
+        snap_when = when_text(row["snap_course_date"], row["snap_repeat_until"],
+                              row["snap_start_time"], row["snap_end_time"])
+        r["time_changed"] = snap_when != course_when(row)
+        r["room_pending"] = row["status"] != "assigned"
+        r["room_changed"] = not r["room_pending"] and row["snap_room_id"] != row["assigned_room_id"]
+        if r["time_changed"]:
+            alerts.append(f"此課程已異動：上課時間由「{snap_when}」改為「{course_when(row)}」")
+        if r["room_changed"]:
+            old = row["snap_room_code"] or "（待排定）"
+            alerts.append(f"此課程已異動：教室由 {old} 改為 {row['assigned_room_code']}")
+        if r["room_pending"]:
+            alerts.append("教室待排定：此課程目前沒有排定教室")
+        alerts += [f"時間衝突：{c['message']}" for c in conflicts]
+        r["changed"] = r["time_changed"] or r["room_changed"]
+        r["can_enroll"], r["block_reason"] = False, "已選"
+    else:
+        r["time_changed"] = r["room_changed"] = r["room_pending"] = r["changed"] = False
+        if not r["is_open"]:
+            reason = "課程已結束" if row["status"] == "assigned" else "教室待排定，暫不開放選課"
+        elif r["is_full"]:
+            reason = "已額滿"
+        elif conflicts:
+            reason = "與已選課程時間衝突"
+        else:
+            reason = None
+        r["can_enroll"], r["block_reason"] = reason is None, reason
+    r["alerts"] = alerts
+    return r
+
+
+def fetch_student_courses(cur, sid: int, where: str, params: Optional[dict] = None) -> list:
+    cur.execute(STUDENT_COURSE_SELECT + " WHERE " + where + " ORDER BY c.course_date, c.start_time, c.id",
+                dict(params or {}, sid=sid))
+    return cur.fetchall()
+
+
+def my_enrolled_rows(cur, sid: int) -> list:
+    return fetch_student_courses(cur, sid, "e.id IS NOT NULL")
+
+
+@router.get("/api/schedule/enroll/courses")
+def enroll_course_list(request: Request):
+    """選課分頁：可加選的課程（已排定且尚未結束），以及自己已選的所有課程（含已異動／待排定）。"""
+    user = require_student(request)
+    today = date.today()
+    with get_conn() as conn, conn.cursor() as cur:
+        mine = my_enrolled_rows(cur, user["id"])
+        rows = fetch_student_courses(
+            cur, user["id"],
+            "((c.status = 'assigned' AND COALESCE(c.repeat_until, c.course_date) >= %(today)s) OR e.id IS NOT NULL)",
+            {"today": today},
+        )
+    return [student_course(r, mine, today) for r in rows]
+
+
+@router.get("/api/schedule/enrollments/mine")
+def my_enrollments(request: Request):
+    user = require_student(request)
+    today = date.today()
+    with get_conn() as conn, conn.cursor() as cur:
+        mine = my_enrolled_rows(cur, user["id"])
+    return [student_course(r, mine, today) for r in mine]
+
+
+@router.post("/api/schedule/enrollments")
+def enroll(data: EnrollIn, request: Request):
+    user = require_student(request)
+    sid = user["id"]
+    if not data.course_id:
+        raise HTTPException(400, "請指定要加選的課程")
+    today = date.today()
+    with get_conn() as conn, conn.cursor() as cur:
+        # 同一位學生的加選依序處理（避免同時加選兩門互相衝突的課）
+        cur.execute("SELECT pg_advisory_xact_lock(%s, %s)", (ENROLL_LOCK_KEY, sid))
+        cur.execute("SELECT id FROM users WHERE id = %s", (sid,))
+        if not cur.fetchone():
+            raise HTTPException(400, "找不到目前登入的使用者，請重新登入")
+
+        # 鎖住這門課：多人同時搶最後一個名額時，後到的人會等前一筆完成後再計算人數
+        cur.execute(
+            """SELECT c.*, r.room_code AS assigned_room_code, r.capacity AS room_capacity
+               FROM courses c LEFT JOIN rooms r ON r.id = c.assigned_room_id
+               WHERE c.id = %s FOR UPDATE OF c""",
+            (data.course_id,),
+        )
+        course = cur.fetchone()
+        if not course:
+            raise HTTPException(404, "找不到該課程")
+        if course["status"] != "assigned" or not course["assigned_room_id"]:
+            raise HTTPException(400, f"課程「{course['course_name']}」尚未排定教室，暫不開放選課")
+        if last_date(course) < today:
+            raise HTTPException(400, f"課程「{course['course_name']}」已結束，無法加選")
+
+        cur.execute("SELECT 1 FROM course_enrollments WHERE course_id = %s AND student_id = %s",
+                    (course["id"], sid))
+        if cur.fetchone():
+            raise HTTPException(409, f"你已經選過「{course['course_name']}」")
+
+        # 與自己已選課程的時間衝突（含每週重複）
+        cur.execute(
+            f"""SELECT c.id, c.course_name, c.course_date, c.repeat_until, c.start_time, c.end_time
+                FROM course_enrollments e
+                JOIN courses c ON c.id = e.course_id
+                WHERE e.student_id = %(sid)s AND {COURSE_OVERLAP_SQL}
+                ORDER BY c.course_date, c.start_time""",
+            dict(slot_of(course), sid=sid),
+        )
+        clashes = cur.fetchall()
+        if clashes:
+            msgs = []
+            for other in clashes:
+                s, e = max(course["course_date"], other["course_date"]), min(last_date(course), last_date(other))
+                msgs.append(conflict_message(course, other, s, e))
+            raise HTTPException(409, f"無法加選「{course['course_name']}」：" + "；".join(msgs))
+
+        cur.execute("SELECT COUNT(*) AS n FROM course_enrollments WHERE course_id = %s", (course["id"],))
+        count = cur.fetchone()["n"]
+        cap = course["room_capacity"]
+        if cap is not None and count >= cap:
+            raise HTTPException(409, f"「{course['course_name']}」已額滿（{count} / {cap} 人）")
+
+        try:
+            cur.execute(
+                """INSERT INTO course_enrollments (course_id, student_id, snap_course_date, snap_repeat_until,
+                                                   snap_start_time, snap_end_time, snap_room_id)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (course["id"], sid, course["course_date"], course["repeat_until"],
+                 course["start_time"], course["end_time"], course["assigned_room_id"]),
+            )
+        except psycopg2.errors.UniqueViolation:
+            raise HTTPException(409, f"你已經選過「{course['course_name']}」")
+        return {"enrolled": course["id"], "course_name": course["course_name"],
+                "enrolled_count": count + 1, "room_capacity": cap}
+
+
+@router.delete("/api/schedule/enrollments/{course_id}")
+def drop_course(course_id: int, request: Request):
+    user = require_student(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """DELETE FROM course_enrollments e USING courses c
+               WHERE c.id = e.course_id AND e.course_id = %s AND e.student_id = %s
+               RETURNING c.course_name""",
+            (course_id, user["id"]),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "你沒有選這門課")
+        return {"dropped": course_id, "course_name": row["course_name"]}
+
+
+@router.post("/api/schedule/enrollments/{course_id}/ack")
+def ack_course_change(course_id: int, request: Request):
+    """學生按「我知道了」：把快照更新為課程目前的時間與教室，「已異動」標示就會消失。"""
+    user = require_student(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE course_enrollments e
+               SET snap_course_date = c.course_date, snap_repeat_until = c.repeat_until,
+                   snap_start_time = c.start_time, snap_end_time = c.end_time,
+                   snap_room_id = c.assigned_room_id
+               FROM courses c
+               WHERE c.id = e.course_id AND e.course_id = %s AND e.student_id = %s
+               RETURNING e.id""",
+            (course_id, user["id"]),
+        )
+        if not cur.fetchone():
+            raise HTTPException(404, "你沒有選這門課")
+    return {"acknowledged": course_id}
+
+
+@router.get("/api/schedule/my-events")
+def my_calendar_events(request: Request, start: date, end: date):
+    """我的課表：把自己已選的課程展開成 [start, end) 期間內的每一次上課，並標示該次是否衝突。"""
+    user = require_student(request)
+    if end <= start or (end - start).days > 62:
+        raise HTTPException(400, "查詢的日期範圍不正確")
+    today = date.today()
+    with get_conn() as conn, conn.cursor() as cur:
+        mine = my_enrolled_rows(cur, user["id"])
+    events = []
+    for row in mine:
+        course = student_course(row, mine, today)
+        for d in occurrences(row, start, end):
+            reasons = [f"與「{c['course_name']}」時間衝突" for c in course["conflicts"]
+                       if c["overlap_start"] <= d <= c["overlap_end"]]
+            events.append({
+                "conflict": bool(reasons),
+                "conflict_reasons": reasons,
+                "id": f"{row['id']}_{d.isoformat()}",
+                "course_id": row["id"],
+                "date": d,
+                "start": f"{d.isoformat()}T{_hm(row['start_time'])}",
+                "end": f"{d.isoformat()}T{_hm(row['end_time'])}",
+                "course": course,
+            })
+    return events
+
+
+@router.get("/api/schedule/courses/{course_id}/enrollments")
+def course_roster(course_id: int, request: Request):
+    """選課學生名單：只有該課程的授課老師與管理員可以查看。"""
+    user = require_login(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        course = fetch_course(cur, course_id)
+        if not can_edit(user, course):
+            raise HTTPException(403, "權限不足：只能查看自己課程的選課名單")
+        cur.execute("SELECT capacity FROM rooms WHERE id = %s", (course["assigned_room_id"],))
+        room = cur.fetchone()
+        cur.execute(
+            """SELECT e.student_id, u.name, e.created_at
+               FROM course_enrollments e JOIN users u ON u.id = e.student_id
+               WHERE e.course_id = %s
+               ORDER BY e.created_at, e.id""",
+            (course_id,),
+        )
+        students = cur.fetchall()
+    return {
+        "course_id": course_id,
+        "course_name": course["course_name"],
+        "room_capacity": room["capacity"] if room else None,
+        "enrolled_count": len(students),
+        "students": students,
+    }
