@@ -90,7 +90,8 @@
             text-align: center;
             transition: transform 0.2s;
         }
-        .card:hover { transform: translateY(-5px); }
+        a.card { display: block; text-decoration: none; color: inherit; cursor: pointer; border: 2px solid transparent; }
+        .card:hover { transform: translateY(-5px); border-color: #2563eb; box-shadow: 0 8px 20px rgba(37,99,235,0.15); }
         .card h2 { color: #34495e; font-size: 1.3rem; margin-top: 0; }
         .card p { color: #7f8c8d; font-size: 0.95rem; line-height: 1.5; min-height: 45px; }
         .btn {
@@ -109,7 +110,7 @@
 <body>
     <!-- 頂部登入／登出導覽列 -->
     <div class="auth-bar">
-        <div style="font-weight: bold; color: #334155;">NCNU 國企系空間管理系統</div>
+        <div style="font-weight: bold; color: #334155;">NCNU 管院空間管理系統</div>
 
         {% if user %}
             <!-- 已登入狀態 -->
@@ -139,29 +140,26 @@
     </div>
 
     <h1>管院空間與教學資源整合系統</h1>
-    <p class="subtitle">請選擇您要使用的功能模組</p>
+    <p class="subtitle">點選下方功能即可進入</p>
 
     <div class="card-container">
         <!-- 模組一 -->
-        <div class="card">
+        <a class="card" href="/spaces">
             <h2>空間資訊與查詢</h2>
             <p>瀏覽各教室設備、容量規格與空間環境導覽。</p>
-            <a href="/spaces" class="btn">進入模組一</a>
-        </div>
+        </a>
 
         <!-- 模組二（你的模組） -->
-        <div class="card">
+        <a class="card" href="/booking">
             <h2>空間與物品預約借用</h2>
             <p>線上申請教室時段與教學器材借用，查詢審核進度。</p>
-            <a href="/booking" class="btn">進入模組二</a>
-        </div>
+        </a>
 
         <!-- 模組三 -->
-        <div class="card">
+        <a class="card" href="/schedule">
             <h2>課程排課與管理</h2>
             <p>教師志願排課登記與學期教室課表查詢。</p>
-            <a href="/schedule" class="btn">進入模組三</a>
-        </div>
+        </a>
     </div>
 </body>
 </html>

@@ -60,6 +60,33 @@
   .tags { display: flex; gap: 6px; flex-wrap: wrap; }
   .tag { font-size: .78rem; padding: 3px 8px; border-radius: 999px; background: #f1f5f9; color: #475569; }
   .tag.pano { background: #fef3c7; color: #92400e; }
+  .tag.busy { background: #fee2e2; color: #b91c1c; font-weight: bold; }
+  .tag.free { background: #dcfce7; color: #15803d; font-weight: bold; }
+  .tag.today { background: #e0e7ff; color: #3730a3; }
+  .card.is-busy { border-top-color: #dc2626; }
+  .chk { flex-direction: row !important; align-items: center; gap: 6px !important; font-size: .92rem !important; color: #334155 !important; padding-bottom: 8px; cursor: pointer; }
+  .chk input { min-width: 0 !important; width: 16px; height: 16px; margin: 0; }
+  .updated { font-size: .8rem; color: #94a3b8; margin-left: auto; padding-bottom: 8px; }
+  .week-box { margin-top: 20px; border-top: 1px solid #e2e8f0; padding-top: 14px; }
+  .week-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .week-head h3 { margin: 0; font-size: 1.05rem; color: #1e3a8a; }
+  .week-head .range { color: #64748b; font-size: .9rem; }
+  .btn-sm { padding: 4px 10px; font-size: .82rem; }
+  .week-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  @media (max-width: 760px) { .week-grid { grid-template-columns: 1fr; } }
+  .day { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px; min-height: 90px; }
+  .day.is-today { border-color: #2563eb; background: #eff6ff; }
+  .day-title { font-size: .8rem; font-weight: bold; color: #475569; text-align: center; margin-bottom: 4px; }
+  .slot { font-size: .76rem; border-radius: 5px; padding: 3px 5px; margin-bottom: 4px; line-height: 1.35; }
+  .slot.pending { background: #fef9c3; color: #854d0e; }
+  .slot.approved { background: #dbeafe; color: #1e40af; }
+  .slot.borrowed { background: #fee2e2; color: #991b1b; }
+  .slot.returned { background: #e2e8f0; color: #475569; }
+  .slot .who { opacity: .8; }
+  .day .none { font-size: .75rem; color: #cbd5e1; text-align: center; margin-top: 18px; }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: .78rem; margin-top: 8px; color: #64748b; }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 
   .map-panel { background: white; border-radius: 10px; padding: 16px 20px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
   .floor-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
@@ -69,6 +96,8 @@
   svg.floor .room { cursor: pointer; }
   svg.floor .room rect { transition: fill .15s; }
   svg.floor .room:hover rect { fill: #bfdbfe; }
+  svg.floor .room:hover rect.hot { fill: rgba(37,99,235,.25) !important; stroke: #1d4ed8 !important; }
+  svg.floor image { pointer-events: none; }
   .map-note { font-size: .82rem; color: #94a3b8; margin-top: 8px; }
 
   .modal-bg { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: none; align-items: flex-start; justify-content: center; padding: 30px 12px; overflow-y: auto; z-index: 50; }
@@ -126,7 +155,9 @@
     <label>類型<select id="fType" onchange="render()"><option value="">全部</option></select></label>
     <label>容納人數至少<input id="fCap" type="number" min="0" placeholder="例如 50" oninput="render()"></label>
     <label>關鍵字<input id="fQ" placeholder="編號、名稱、設備…" oninput="render()"></label>
+    <label class="chk"><input type="checkbox" id="fFree" onchange="render()"> 只看目前空閒</label>
     <button class="btn btn-ghost" onclick="resetFilters()">清除條件</button>
+    <span class="updated" id="updated"></span>
   </div>
 
   <div id="listView">
@@ -138,7 +169,7 @@
     <div class="map-panel">
       <div class="floor-btns" id="floorBtns"></div>
       <svg class="floor" id="floorSvg" viewBox="0 0 1000 600"></svg>
-      <div class="map-note">※ 平面圖為示意圖，教室位置由管理員於「編輯」中點選平面圖調整。符合篩選條件的空間以藍色標示，點選可查看詳細資訊。</div>
+      <div class="map-note">※ 平面圖取自管理學院官方樓層導覽圖（圖上文字為官方標示），教室位置由管理員於「編輯」中點選平面圖調整。符合篩選條件的空間以藍色標示，紅色＝目前使用中，點選可查看詳細資訊與借用狀況。</div>
     </div>
   </div>
 </div>
@@ -158,6 +189,23 @@
       <div>
         <div id="pano"></div>
         <div class="pano-note" id="panoNote"></div>
+      </div>
+    </div>
+    <div class="week-box">
+      <div class="week-head">
+        <h3>📅 借用狀況</h3>
+        <span class="range" id="wRange"></span>
+        <button class="btn btn-ghost btn-sm" onclick="shiftWeek(-7)">‹ 上週</button>
+        <button class="btn btn-ghost btn-sm" onclick="shiftWeek(0)">本週</button>
+        <button class="btn btn-ghost btn-sm" onclick="shiftWeek(7)">下週 ›</button>
+      </div>
+      <div class="week-grid" id="wGrid"></div>
+      <div class="legend">
+        <span><i style="background:#fef9c3"></i>待審核</span>
+        <span><i style="background:#dbeafe"></i>已核准</span>
+        <span><i style="background:#fee2e2"></i>借出中</span>
+        <span><i style="background:#e2e8f0"></i>已歸還</span>
+        <span>（資料來自模組二預約借用）</span>
       </div>
     </div>
     <div class="actions" id="dActions"></div>
@@ -213,7 +261,12 @@ let currentView = "list";
 let mapFloor = null;       // { building, floor }
 let viewer = null;         // pannellum viewer
 let editing = null;        // 正在編輯的 room（新增時為 null）
-let editPos = null;        // { x, y }
+let editPos = null;        // { x, y, w, h }
+let detailId = null;       // 目前開啟詳細資訊的 room id
+let weekStart = null;      // 詳細資訊中顯示的週一（YYYY-MM-DD）
+const STATUS_TEXT = { pending: "待審核", approved: "已核准", borrowed: "借出中", returned: "已歸還" };
+const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
+const hm = t => (t || "").slice(0, 5);
 
 const $ = id => document.getElementById(id);
 function esc(s) {
@@ -237,6 +290,7 @@ async function loadAll() {
   fillSelect($("fType"), META.types);
   $("typeList").innerHTML = META.types.map(t => `<option value="${esc(t)}">`).join("");
   $("buildingList").innerHTML = META.buildings.map(b => `<option value="${esc(b)}">`).join("");
+  $("updated").textContent = `狀態更新：${new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })}`;
   onBuildingChange(true);
   if (!mapFloor || !ROOMS.some(r => r.building === mapFloor.building && r.floor === mapFloor.floor)) {
     const first = ROOMS.find(r => r.floor);
@@ -266,6 +320,7 @@ function onBuildingChange(silent) {
 
 function resetFilters() {
   ["fBuilding", "fFloor", "fType", "fCap", "fQ"].forEach(id => $(id).value = "");
+  $("fFree").checked = false;
   onBuildingChange();
 }
 
@@ -276,6 +331,7 @@ function matches(r) {
   if (f && r.floor !== f) return false;
   if (t && r.room_type !== t) return false;
   if (cap && !(r.capacity >= cap)) return false;
+  if ($("fFree").checked && r.in_use) return false;
   if (q && ![r.room_code, r.name, r.equipment, r.description].some(v => (v || "").toLowerCase().includes(q))) return false;
   return true;
 }
@@ -303,15 +359,23 @@ function renderList() {
   $("count").textContent = `共 ${list.length} 個空間`;
   if (!list.length) { $("grid").innerHTML = '<div class="empty">沒有符合條件的空間</div>'; return; }
   $("grid").innerHTML = list.map(r => `
-    <div class="card" onclick="openDetail(${r.id})">
+    <div class="card ${r.in_use ? "is-busy" : ""}" onclick="openDetail(${r.id})">
       <div class="code">${esc(r.room_code)}</div>
       <div class="type">${esc(r.room_type || r.name)}</div>
       <div class="tags">
+        ${statusTag(r)}
         <span class="tag">${esc(r.building || "—")} ${esc(floorLabel(r.floor))}</span>
         ${r.capacity ? `<span class="tag">👥 ${r.capacity} 人</span>` : ""}
         ${r.has_panorama ? '<span class="tag pano">360° 實景</span>' : ""}
+        ${r.today_count ? `<span class="tag today">今日 ${r.today_count} 筆預約</span>` : ""}
       </div>
     </div>`).join("");
+}
+
+function statusTag(r) {
+  if (r.in_use) return `<span class="tag busy">🔴 使用中・至 ${hm(r.in_use_until)}</span>`;
+  if (r.next_start) return `<span class="tag free">🟢 空閒・${hm(r.next_start)} 有借用</span>`;
+  return '<span class="tag free">🟢 目前空閒</span>';
 }
 
 function renderMap() {
@@ -331,8 +395,50 @@ function renderMap() {
   });
 }
 
-// 畫一層樓的平面示意圖
+// 取得樓層的官方平面圖（沒有則回傳 null，改用示意圖）
+function planOf(building, floor) {
+  const url = META.plan && META.plan.images[`${building}|${floor}`];
+  return url ? { url, ...META.plan } : null;
+}
+
+// 畫一層樓的平面圖：有官方圖就疊在官方圖上，沒有就畫示意圖
 function drawFloor(svg, building, floor, opt = {}) {
+  const plan = planOf(building, floor);
+  return plan ? drawPlanFloor(svg, building, floor, plan, opt) : drawSchematicFloor(svg, building, floor, opt);
+}
+
+function drawPlanFloor(svg, building, floor, plan, opt) {
+  const [cx, cy, cw, ch] = plan.crop;
+  svg.setAttribute("viewBox", `${cx} ${cy} ${cw} ${ch}`);
+  svg.innerHTML = `<image href="${plan.url}" x="0" y="0" width="${plan.w}" height="${plan.h}"/>`;
+  const rooms = ROOMS.filter(r => r.building === building && r.floor === floor && (!opt.exclude || r.id !== opt.exclude));
+  const all = rooms.concat(opt.extra ? [opt.extra] : []).filter(r => r.map_x != null);
+  const unit = cw / 1000;  // 約等於畫面上 1px
+  all.forEach(r => {
+    const isExtra = opt.extra && r === opt.extra;
+    const focus = isExtra || opt.focus === r.id;
+    const hl = opt.highlight ? opt.highlight(r) : false;
+    const w = r.map_w || plan.default_size[0], h = r.map_h || plan.default_size[1];
+    let fill = "rgba(255,255,255,0)", stroke = "none", sw = 0;
+    if (focus) { fill = "rgba(220,38,38,.28)"; stroke = "#dc2626"; sw = 4 * unit; }
+    else if (r.in_use && (hl || !opt.highlight)) { fill = "rgba(220,38,38,.22)"; stroke = "#dc2626"; sw = 3 * unit; }
+    else if (hl) { fill = "rgba(37,99,235,.10)"; stroke = "#2563eb"; sw = 2.5 * unit; }
+    else if (opt.highlight) { fill = "rgba(241,245,249,.65)"; }
+    const g = document.createElementNS(SVG_NS, "g");
+    g.setAttribute("class", opt.onClick ? "room" : "");
+    g.innerHTML = `
+      <title>${esc(r.room_code)} ${esc(r.room_type || r.name || "")}${r.in_use ? "（使用中）" : ""}</title>
+      <rect x="${r.map_x - w / 2}" y="${r.map_y - h / 2}" width="${w}" height="${h}" rx="${3 * unit}"
+            fill="${fill}" stroke="${stroke}" stroke-width="${sw}" class="hot"/>
+      ${r.in_use && !isExtra ? `<circle cx="${r.map_x + w / 2 - 9 * unit}" cy="${r.map_y - h / 2 + 9 * unit}" r="${6 * unit}" fill="#dc2626" stroke="#fff" stroke-width="${1.5 * unit}"/>` : ""}
+      ${isExtra && !editing ? `<text x="${r.map_x}" y="${r.map_y}" text-anchor="middle" dominant-baseline="middle" font-size="${16 * unit}" font-weight="bold" fill="#b91c1c">${esc(r.room_code)}</text>` : ""}`;
+    if (opt.onClick) g.addEventListener("click", () => opt.onClick(r));
+    svg.appendChild(g);
+  });
+}
+
+function drawSchematicFloor(svg, building, floor, opt = {}) {
+  svg.setAttribute("viewBox", "0 0 1000 600");
   const rooms = ROOMS.filter(r => r.building === building && r.floor === floor && (!opt.exclude || r.id !== opt.exclude));
   const extra = opt.extra ? [opt.extra] : [];
   const all = rooms.concat(extra).filter(r => r.map_x != null);
@@ -352,15 +458,16 @@ function drawFloor(svg, building, floor, opt = {}) {
     const hl = isExtra || (opt.highlight ? opt.highlight(r) : false) || (opt.focus === r.id);
     const g = document.createElementNS(SVG_NS, "g");
     g.setAttribute("class", opt.onClick ? "room" : "");
-    const fill = isExtra || opt.focus === r.id ? "#fecaca" : (hl ? "#dbeafe" : "#f1f5f9");
-    const stroke = isExtra || opt.focus === r.id ? "#dc2626" : (hl ? "#2563eb" : "#cbd5e1");
+    const fill = isExtra || opt.focus === r.id ? "#fecaca" : (hl ? (r.in_use ? "#fee2e2" : "#dbeafe") : "#f1f5f9");
+    const stroke = isExtra || opt.focus === r.id ? "#dc2626" : (hl ? (r.in_use ? "#dc2626" : "#2563eb") : "#cbd5e1");
     const label = (r.room_type || r.name || "");
     const short = label.length > Math.floor(w / 14) ? label.slice(0, Math.max(2, Math.floor(w / 14) - 1)) + "…" : label;
     g.innerHTML = `
       <rect x="${r.map_x - w / 2}" y="${r.map_y - h / 2}" width="${w}" height="${h}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
       <text x="${r.map_x}" y="${r.map_y - 8}" text-anchor="middle" font-size="17" font-weight="bold" fill="${hl ? "#1e3a8a" : "#94a3b8"}">${esc(r.room_code)}</text>
       <text x="${r.map_x}" y="${r.map_y + 14}" text-anchor="middle" font-size="12" fill="${hl ? "#334155" : "#94a3b8"}">${esc(short)}</text>
-      ${r.capacity ? `<text x="${r.map_x}" y="${r.map_y + 32}" text-anchor="middle" font-size="12" fill="#64748b">${r.capacity} 人</text>` : ""}`;
+      ${r.capacity ? `<text x="${r.map_x}" y="${r.map_y + 32}" text-anchor="middle" font-size="12" fill="#64748b">${r.capacity} 人</text>` : ""}
+      ${r.in_use && !isExtra ? `<circle cx="${r.map_x + w / 2 - 10}" cy="${r.map_y - h / 2 + 10}" r="6" fill="#dc2626"><title>使用中</title></circle>` : ""}`;
     if (opt.onClick) g.addEventListener("click", () => opt.onClick(r));
     svg.appendChild(g);
   });
@@ -375,11 +482,15 @@ function openDetail(id) {
   if (!r) return;
   $("dTitle").textContent = r.room_code;
   $("dSub").textContent = r.name;
+  detailId = r.id;
   const rows = [
+    ["目前狀態", null],
     ["大樓", r.building], ["樓層", floorLabel(r.floor)], ["類型", r.room_type],
     ["容納人數", r.capacity ? r.capacity + " 人" : null], ["設備", r.equipment], ["說明", r.description],
   ];
-  $("dInfo").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v || "—")}</td></tr>`).join("");
+  $("dInfo").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${k === "目前狀態" ? statusTag(r) : esc(v || "—")}</td></tr>`).join("");
+  weekStart = null;
+  loadWeek();
   if (r.floor) drawFloor($("dMap"), r.building, r.floor, { focus: r.id });
   else $("dMap").innerHTML = "";
 
@@ -401,7 +512,64 @@ function openDetail(id) {
   });
 }
 
+async function loadWeek() {
+  if (!detailId) return;
+  const id = detailId;
+  try {
+    const data = await api(`/api/spaces/${id}/bookings` + (weekStart ? `?week_start=${weekStart}` : ""));
+    if (id !== detailId) return;
+    weekStart = data.week_start;
+    $("wRange").textContent = `${data.week_start.slice(5).replace("-", "/")} ～ ${data.week_end.slice(5).replace("-", "/")}`;
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(data.week_start + "T00:00:00");
+      d.setDate(d.getDate() + i);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const list = data.bookings.filter(b => b.booking_date === key);
+      days.push(`
+        <div class="day ${key === data.today ? "is-today" : ""}">
+          <div class="day-title">週${WEEKDAYS[i]} ${d.getMonth() + 1}/${d.getDate()}</div>
+          ${list.length ? list.map(b => `
+            <div class="slot ${b.status}" title="${esc((b.items || []).join("、"))}">
+              <b>${hm(b.start_time)}–${hm(b.end_time)}</b><br>${STATUS_TEXT[b.status] || b.status}
+              ${b.user_name ? `<span class="who">・${esc(b.user_name)}</span>` : ""}
+            </div>`).join("") : '<div class="none">無借用</div>'}
+        </div>`);
+    }
+    $("wGrid").innerHTML = days.join("");
+  } catch (e) {
+    $("wGrid").innerHTML = `<div class="none">無法載入借用資料：${esc(e.message)}</div>`;
+  }
+}
+
+function shiftWeek(days) {
+  if (!days) { weekStart = null; return loadWeek(); }
+  const d = new Date(weekStart + "T00:00:00");
+  d.setDate(d.getDate() + days);
+  weekStart = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  loadWeek();
+}
+
+// 定時與切回分頁時重新整理狀態（在模組二預約後回到這頁會自動更新）
+async function refreshStatus() {
+  if ($("editModal").classList.contains("show")) return;
+  try {
+    ROOMS = await api("/api/spaces");
+    $("updated").textContent = `狀態更新：${new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })}`;
+    render();
+    if (detailId && $("detailModal").classList.contains("show")) {
+      const r = ROOMS.find(x => x.id === detailId);
+      if (r) $("dInfo").querySelector("td").innerHTML = statusTag(r);
+      loadWeek();
+    }
+  } catch (e) {}
+}
+setInterval(refreshStatus, 30000);
+window.addEventListener("focus", refreshStatus);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshStatus(); });
+
 function closeDetail() {
+  detailId = null;
   $("detailModal").classList.remove("show");
   if (viewer) { viewer.destroy(); viewer = null; }
 }
@@ -428,7 +596,7 @@ function openEdit(id) {
   $("eCap").value = r.capacity ?? "";
   $("eEquip").value = r.equipment || "";
   $("eDesc").value = r.description || "";
-  editPos = r.map_x != null ? { x: r.map_x, y: r.map_y } : null;
+  editPos = r.map_x != null ? { x: r.map_x, y: r.map_y, w: r.map_w, h: r.map_h } : null;
   $("eMsg").textContent = ""; $("eMsg").className = "msg";
   $("ePano").value = "";
   updatePanoBox();
@@ -461,7 +629,7 @@ function updatePanoBox() {
 function drawEditMap() {
   const b = $("eBuilding").value.trim(), f = $("eFloor").value.trim();
   const svg = $("eMap");
-  const me = editPos ? { id: -1, room_code: $("eCode").value || "新空間", room_type: $("eType").value, map_x: editPos.x, map_y: editPos.y } : null;
+  const me = editPos ? { id: -1, room_code: $("eCode").value || "新空間", room_type: $("eType").value, map_x: editPos.x, map_y: editPos.y, map_w: editPos.w, map_h: editPos.h } : null;
   drawFloor(svg, b, f, { exclude: editing && editing.id, extra: me });
 }
 
@@ -469,7 +637,15 @@ $("eMap").addEventListener("click", e => {
   const svg = $("eMap");
   const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
   const p = pt.matrixTransform(svg.getScreenCTM().inverse());
-  editPos = { x: Math.round(Math.min(960, Math.max(40, p.x))), y: Math.round(Math.min(560, Math.max(40, p.y))) };
+  const vb = svg.viewBox.baseVal;
+  const onPlan = !!planOf($("eBuilding").value.trim(), $("eFloor").value.trim());
+  const pad = onPlan ? 0 : 40;
+  editPos = {
+    x: Math.round(Math.min(vb.x + vb.width - pad, Math.max(vb.x + pad, p.x))),
+    y: Math.round(Math.min(vb.y + vb.height - pad, Math.max(vb.y + pad, p.y))),
+    w: onPlan ? (editPos && editPos.w) || META.plan.default_size[0] : null,
+    h: onPlan ? (editPos && editPos.h) || META.plan.default_size[1] : null,
+  };
   drawEditMap();
 });
 
@@ -489,6 +665,8 @@ async function saveSpace() {
     description: $("eDesc").value.trim() || null,
     map_x: editPos ? editPos.x : null,
     map_y: editPos ? editPos.y : null,
+    map_w: editPos ? editPos.w || null : null,
+    map_h: editPos ? editPos.h || null : null,
   };
   if (!body.room_code || !body.room_type) return showMsg("請填寫空間編號與類型");
   try {

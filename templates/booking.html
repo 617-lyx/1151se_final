@@ -721,6 +721,9 @@
           select.innerHTML = rooms
             .map(r => `<option value="${escapeHtml(r.room_code)}">${escapeHtml(r.room_code)} — ${escapeHtml(r.name)}</option>`)
             .join("");
+          // 從模組一「預約借用此空間」連過來時（/booking?room=管457），自動選好該空間
+          const wantRoom = new URLSearchParams(location.search).get("room");
+          if (wantRoom && rooms.some(r => r.room_code === wantRoom)) select.value = wantRoom;
         }
         await loadAll();
       } catch (err) {
