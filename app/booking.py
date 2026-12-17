@@ -2,7 +2,7 @@
 模組二：空間與物品預約借用模組
 
 功能
-- 需登入後才能申請空間時段與教學器材借用（自動檢查時段重疊）
+- 需登入後才能申請空間時段與教學器材借用（自動檢查與其他預約、以及模組三已排定課程的時段重疊）
 - 查詢空間清單與本週借用狀況（若未登入僅顯示提示頁面）
 - 申請人本人或管理員可取消尚在待審核／已核准狀態的預約
 - 管理員（session 中 role == 'admin'）可執行審核（核准/退件）與器材領還（借出/歸還）
@@ -18,6 +18,15 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+
+# 匯入模組三的課程衝突檢查函式（支援不同啟動目錄）
+try:
+    from app.schedule import find_course_conflicts
+except ImportError:
+    try:
+        from schedule import find_course_conflicts
+    except ImportError:
+        find_course_conflicts = None
 
 router = APIRouter()
 
@@ -42,6 +51,25 @@ def require_admin(request: Request):
     if not user or user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="權限不足：僅空間管理員可執行此操作")
     return user
+
+
+def check_course_conflict(room_id: int, booking_date: date, start_time: time, end_time: time):
+    """檢查該教室與時段是否與模組三『已排定』的課程（含每週重複）重疊。"""
+    if not find_course_conflicts:
+        return
+    try:
+        conflicts = find_course_conflicts(room_id, booking_date, start_time, end_time)
+    except Exception:
+        # 若 courses 資料表尚未建立則略過，避免影響模組二單獨啟動
+        return
+    if conflicts:
+        c = conflicts[0]
+        s_str = c["start_time"].strftime("%H:%M")
+        e_str = c["end_time"].strftime("%H:%M")
+        raise HTTPException(
+            status_code=409,
+            detail=f"該時段已排定課程「{c['course_name']}」（{c['teacher_name']}，{s_str}-{e_str}），無法借用"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -89,9 +117,12 @@ def get_week(room_code: str, week_start: Optional[date] = None):
     start = week_start or (date.today() - timedelta(days=date.today().weekday()))
     end = start + timedelta(days=6)
     with get_conn() as conn, conn.cursor() as cur:
+        # 1. 取得該教室在本週的借用紀錄（模組二）
         cur.execute(
             """
-            SELECT b.*, u.name AS user_name
+            SELECT b.booking_date, b.start_time, b.end_time,
+                   u.name AS user_name, b.status,
+                   'booking' AS source, NULL::TEXT AS title
             FROM bookings b
             JOIN rooms r ON b.room_id = r.id
             JOIN users u ON b.user_id = u.id
@@ -102,7 +133,48 @@ def get_week(room_code: str, week_start: Optional[date] = None):
             """,
             (room_code, start, end),
         )
-        return cur.fetchall()
+        items = list(cur.fetchall())
+
+        # 2. 取得該教室在本週「已排定」的課程（模組三，含每週重複）
+        try:
+            cur.execute(
+                """
+                SELECT c.course_name, c.course_date, c.repeat_until,
+                       c.start_time, c.end_time, u.name AS teacher_name
+                FROM courses c
+                JOIN rooms r ON c.assigned_room_id = r.id
+                JOIN users u ON c.teacher_id = u.id
+                WHERE r.room_code = %s
+                  AND c.status = 'assigned'
+                  AND c.course_date <= %s
+                  AND COALESCE(c.repeat_until, c.course_date) >= %s
+                """,
+                (room_code, end, start),
+            )
+            for c in cur.fetchall():
+                d = c["course_date"]
+                last = c["repeat_until"] or c["course_date"]
+                # 跳到本週（start）當天或之後的第一次上課日
+                if d < start:
+                    d += timedelta(days=7 * -(-(start - d).days // 7))
+                while d <= last and d <= end:
+                    items.append({
+                        "booking_date": d,
+                        "start_time": c["start_time"],
+                        "end_time": c["end_time"],
+                        "user_name": c["teacher_name"],
+                        "status": "course",
+                        "source": "course",
+                        "title": c["course_name"],
+                    })
+                    d += timedelta(days=7)
+        except Exception:
+            # 若 courses 資料表尚未建立則略過，不影響原本的借用查詢
+            pass
+
+        # 3. 合併後依「日期、開始時間」排序
+        items.sort(key=lambda x: (x["booking_date"], x["start_time"]))
+        return items
 
 
 @router.post("/api/bookings")
@@ -116,7 +188,10 @@ def create_booking(data: BookingIn, request: Request):
         if not room:
             raise HTTPException(404, "找不到教室")
 
-        # 檢查同一教室同一天是否與已核准或借出中的時段重疊
+        # 1. 檢查是否與模組三「已排定」的課程（含每週重複）重疊
+        check_course_conflict(room["id"], data.booking_date, data.start_time, data.end_time)
+
+        # 2. 檢查同一教室同一天是否與模組二已核准或借出中的時段重疊
         cur.execute(
             """
             SELECT id FROM bookings
@@ -173,11 +248,9 @@ def cancel_booking(booking_id: int, request: Request):
         if not row:
             raise HTTPException(404, "找不到該筆預約")
 
-        # 僅本人或管理員可取消
         if row["user_id"] != user["id"] and user.get("role") != "admin":
             raise HTTPException(403, "權限不足：只能取消自己的預約")
 
-        # 僅待審核或已核准（尚未借出）的預約可取消
         if row["status"] not in ("pending", "approved"):
             raise HTTPException(400, "僅「待審核」或「已核准」的預約可以取消")
 
@@ -196,12 +269,19 @@ def review_booking(booking_id: int, data: ReviewIn, request: Request):
     require_admin(request)
     status = "approved" if data.approved else "rejected"
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT status FROM bookings WHERE id = %s", (booking_id,))
+        cur.execute(
+            "SELECT room_id, booking_date, start_time, end_time, status FROM bookings WHERE id = %s",
+            (booking_id,),
+        )
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "找不到該筆預約")
         if row["status"] != "pending":
             raise HTTPException(400, "僅可審核待審核（pending）狀態的申請")
+
+        # 若管理員要核准，再次確認該時段沒有被模組三的新排定課程佔用
+        if data.approved:
+            check_course_conflict(row["room_id"], row["booking_date"], row["start_time"], row["end_time"])
 
         cur.execute(
             "UPDATE bookings SET status = %s, review_comment = %s WHERE id = %s",

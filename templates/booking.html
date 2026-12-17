@@ -379,6 +379,7 @@
     .status-borrowed  { background-color: #e0f2fe; color: #0369a1; }
     .status-returned  { background-color: #f1f5f9; color: #475569; }
     .status-cancelled { background-color: #e2e8f0; color: #64748b; }
+	.status-course    { background-color: #ede9fe; color: #6d28d9; }
 
     /* 表格樣式 */
     .table-wrapper {
@@ -447,6 +448,10 @@
     .success-msg:not(:empty) {
       display: block;
     }
+	
+	.status-course    { 
+	  background-color: #ede9fe; color: #6d28d9; 
+	}
   </style>
 </head>
 <body>
@@ -606,7 +611,8 @@
       rejected:  { text: "已退件", cls: "status-rejected" },
       borrowed:  { text: "借出中", cls: "status-borrowed" },
       returned:  { text: "已歸還", cls: "status-returned" },
-      cancelled: { text: "已取消", cls: "status-cancelled" }
+      cancelled: { text: "已取消", cls: "status-cancelled" },
+	  course:    { text: "已排課", cls: "status-course" }
     };
 
     function renderStatusBadge(status) {
@@ -734,18 +740,22 @@
         const week = weekRes.ok ? await weekRes.json() : [];
         weekList.innerHTML =
           week.length
-            ? week.map(w => `
-                <li class="week-item">
-                  <div>
-                    <strong>${escapeHtml(w.booking_date)}</strong>
-                    <span style="color:#475569; margin-left:6px;">
-                      ${escapeHtml((w.start_time || "").slice(0, 5))} - ${escapeHtml((w.end_time || "").slice(0, 5))}
-                    </span>
-                    <div style="font-size:0.83rem; color:#64748b; margin-top:2px;">申請人：${escapeHtml(w.user_name)}</div>
-                  </div>
-                  ${renderStatusBadge(w.status)}
-                </li>`
-              ).join("")
+            ? week.map(w => {
+                const subText = w.source === "course"
+                  ? `課程：${escapeHtml(w.title)}（${escapeHtml(w.user_name)}）`
+                  : `申請人：${escapeHtml(w.user_name)}`;
+                return `
+                  <li class="week-item">
+                    <div>
+                      <strong>${escapeHtml(w.booking_date)}</strong>
+                      <span style="color:#475569; margin-left:6px;">
+                        ${escapeHtml((w.start_time || "").slice(0, 5))} - ${escapeHtml((w.end_time || "").slice(0, 5))}
+                      </span>
+                      <div style="font-size:0.83rem; color:#64748b; margin-top:2px;">${subText}</div>
+                    </div>
+                    ${renderStatusBadge(w.status)}
+                  </li>`;
+              }).join("")
             : `<li class="empty-state">本週尚無借用登記</li>`;
       }
 
