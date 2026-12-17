@@ -916,8 +916,10 @@
       $("rosterDialog").showModal();
       try {
         const r = await api(`/api/schedule/courses/${Number(c.id)}/enrollments`);
-        const cap = r.room_capacity == null ? "不限" : Number(r.room_capacity);
-        $("rosterInfo").textContent = `授課老師：${c.teacher_name}　選課人數：${Number(r.enrolled_count)} / ${cap}`;
+        const seats = c.status !== "assigned"
+          ? `${Number(r.enrolled_count)} 人（教室待排定）`
+          : `${Number(r.enrolled_count)} / ${r.room_capacity == null ? "不限" : Number(r.room_capacity)}`;
+        $("rosterInfo").textContent = `授課老師：${c.teacher_name}　選課人數：${seats}`;
         $("rosterBody").innerHTML = r.students.length
           ? r.students.map((s, i) => `
               <tr><td>${i + 1}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(formatDateTime(s.created_at))}</td></tr>`).join("")
