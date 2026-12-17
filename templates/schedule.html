@@ -653,6 +653,7 @@
                   <th>上課時間</th>
                   <th>教室志願</th>
                   <th>排定結果</th>
+                  <th>選課人數</th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -662,6 +663,24 @@
         </section>
       </div>
     </div>
+    {% endif %}
+
+    {% if user.role in ('teacher', 'admin') %}
+    <!-- 教師／管理員：選課學生名單 -->
+    <dialog id="rosterDialog">
+      <h3 id="rosterTitle">選課名單</h3>
+      <div id="rosterInfo" class="sub-text" style="margin-bottom: 12px;"></div>
+      <div id="rosterError" class="error-msg"></div>
+      <div class="table-wrapper" style="max-height: 50vh; overflow-y: auto;">
+        <table>
+          <thead><tr><th>#</th><th>學生</th><th>選課時間</th></tr></thead>
+          <tbody id="rosterBody"></tbody>
+        </table>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="rosterClose">關閉</button>
+      </div>
+    </dialog>
     {% endif %}
 
     {% if user.role == 'admin' %}
@@ -796,7 +815,7 @@
       try {
         COURSES = await api(`/api/schedule/courses?${params}`);
       } catch (err) {
-        $("courseTableBody").innerHTML = `<tr><td colspan="6"><div class="error-msg">${escapeHtml(err.message)}</div></td></tr>`;
+        $("courseTableBody").innerHTML = `<tr><td colspan="${IS_ADMIN ? 7 : 6}"><div class="error-msg">${escapeHtml(err.message)}</div></td></tr>`;
         return;
       }
       renderCourses();
@@ -805,7 +824,7 @@
     function renderCourses() {
       const status = $("listStatus").value;
       const rows = COURSES.filter(c => !status || c.status === status);
-      const cols = IS_ADMIN ? 6 : 5;
+      const cols = IS_ADMIN ? 7 : 6;
       if (!rows.length) {
         $("courseTableBody").innerHTML = `<tr><td colspan="${cols}"><div class="empty-state">目前沒有課程</div></td></tr>`;
         return;
@@ -830,6 +849,7 @@
             <td>${renderWhen(c)}</td>
             <td>${renderPrefs(c)}</td>
             <td>${renderResult(c)}</td>
+            <td style="white-space: nowrap;">${renderSeats(c)}</td>
             <td style="white-space: nowrap;">${actions || `<span class="sub-text">—</span>`}</td>
           </tr>`;
       }).join("");
@@ -843,7 +863,49 @@
       if (btn.dataset.act === "edit") startEdit(course);
       else if (btn.dataset.act === "delete") deleteCourse(course);
       else if (btn.dataset.act === "assign") openAssign(course);
+      else if (btn.dataset.act === "roster") openRoster(course);
     });
+
+    // ---------------- 教師／管理員：選課人數與名單 ----------------
+    // 人數上限 = 排定教室的容量；尚未排定教室時沒有上限可顯示
+    function renderSeats(c) {
+      const count = Number(c.enrolled_count || 0);
+      let cap = "", over = false;
+      if (c.status === "assigned") {
+        cap = c.assigned_room_capacity == null ? " / 不限" : ` / ${Number(c.assigned_room_capacity)}`;
+        over = c.assigned_room_capacity != null && count > c.assigned_room_capacity;
+      }
+      return `<span class="${over ? "seat-full" : ""}">${count}${cap} 人</span>` +
+        (over ? `<span class="sub-text seat-full">超過教室容量</span>` : "") +
+        (c.status !== "assigned" && count ? `<span class="sub-text">教室待排定</span>` : "") +
+        `<div><button class="btn btn-sm btn-ghost" data-act="roster" data-id="${Number(c.id)}">名單</button></div>`;
+    }
+
+    function formatDateTime(value) {
+      const d = new Date(value);
+      if (isNaN(d)) return value || "";
+      return `${localDateStr(d)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    }
+
+    async function openRoster(c) {
+      $("rosterTitle").textContent = `選課名單：${c.course_name}`;
+      $("rosterInfo").textContent = "載入中…";
+      $("rosterError").textContent = "";
+      $("rosterBody").innerHTML = "";
+      $("rosterDialog").showModal();
+      try {
+        const r = await api(`/api/schedule/courses/${Number(c.id)}/enrollments`);
+        const cap = r.room_capacity == null ? "不限" : Number(r.room_capacity);
+        $("rosterInfo").textContent = `授課老師：${c.teacher_name}　選課人數：${Number(r.enrolled_count)} / ${cap}`;
+        $("rosterBody").innerHTML = r.students.length
+          ? r.students.map((s, i) => `
+              <tr><td>${i + 1}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(formatDateTime(s.created_at))}</td></tr>`).join("")
+          : `<tr><td colspan="3"><div class="empty-state">目前還沒有學生選這門課</div></td></tr>`;
+      } catch (err) {
+        $("rosterInfo").textContent = "";
+        $("rosterError").textContent = err.message;
+      }
+    }
 
     function flashList(msg) {
       $("listMsg").textContent = msg;
@@ -1615,6 +1677,7 @@
         $("repeatBox").style.display = $("fRepeat").checked ? "block" : "none";
       });
       $("courseForm").addEventListener("submit", submitForm);
+      $("rosterClose").addEventListener("click", () => $("rosterDialog").close());
       $("btnCancelEdit").addEventListener("click", resetForm);
       $("listStatus").addEventListener("change", renderCourses);
 

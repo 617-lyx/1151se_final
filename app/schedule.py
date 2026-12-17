@@ -459,6 +459,8 @@ def save_preferences(cur, course_id: int, prefs: list):
 COURSE_SELECT = """
 SELECT c.*, u.name AS teacher_name,
        ar.room_code AS assigned_room_code, ar.name AS assigned_room_name,
+       ar.capacity AS assigned_room_capacity,
+       (SELECT COUNT(*) FROM course_enrollments ce WHERE ce.course_id = c.id)::int AS enrolled_count,
        COALESCE((
            SELECT json_agg(json_build_object('rank', p.rank, 'room_id', p.room_id,
                                              'room_code', r.room_code, 'room_name', r.name)
