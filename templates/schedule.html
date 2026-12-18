@@ -1636,9 +1636,7 @@
             .join(" ").toLowerCase();
           if (!text.includes(keyword)) return false;
         }
-        if (dept === "__none__") {
-          if (c.department) return false;
-        } else if (dept) {
+        if (dept) {
           if (c.department !== dept) return false;
         } else if (college && c.college !== college) {
           return false;
@@ -1717,11 +1715,10 @@
     }
 
     function setupEnroll() {
-      const NONE = `<option value="__none__">系所未設定</option>`;
       fillCollegeSelect($("enrollCollege"), "全部學院");
-      fillDeptSelect($("enrollDept"), "", "全部系所", NONE);
+      fillDeptSelect($("enrollDept"), "", "全部系所");
       $("enrollCollege").addEventListener("change", () => {
-        fillDeptSelect($("enrollDept"), $("enrollCollege").value, "全部系所", $("enrollCollege").value ? "" : NONE);
+        fillDeptSelect($("enrollDept"), $("enrollCollege").value, "全部系所");
         renderEnrollCourses();
       });
       $("enrollSearch").addEventListener("input", renderEnrollCourses);
