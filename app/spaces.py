@@ -564,7 +564,7 @@ def delete_space(room_id: int, request: Request):
                 raise HTTPException(404, "找不到該空間")
             return {"deleted": room_id}
     except pg_errors.ForeignKeyViolation:
-        raise HTTPException(409, "此空間已有預約借用紀錄（模組二），無法刪除")
+        raise HTTPException(409, "此空間已有預約借用紀錄，無法刪除")
 
 
 @router.post("/api/spaces/{room_id}/panorama")
