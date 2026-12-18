@@ -158,6 +158,23 @@
   .card .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .tag.photo { background: #e6eee9; color: #356457; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+  .amen { display: flex; flex-wrap: wrap; gap: 5px; }
+  .amen span { font-size: .8rem; padding: 2px 8px; border: 1px solid #ddd6c6; background: #fbfaf5; color: #3a3832; border-radius: 2px; }
+  .lend { margin-top: 14px; border: 1px solid #ddd6c6; background: #fff; padding: 12px 14px; }
+  .lend h4 { margin: 0 0 8px; font-size: .95rem; color: var(--ink); display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .lend h4 small { font-weight: normal; color: #9c968a; font-size: .75rem; }
+  .lend .row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px dashed #e8e2d4; font-size: .88rem; }
+  .lend .row:first-of-type { border-top: none; }
+  .lend .row b { font-weight: 600; }
+  .lend .left { color: #356b43; white-space: nowrap; }
+  .lend .left.low { color: #9a6416; } .lend .left.none { color: #9b2219; }
+  .lend .muted { color: #9c968a; font-size: .8rem; }
+  .amen-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+  .amen-pick label { display: inline-flex; align-items: center; gap: 5px; font-size: .82rem; padding: 4px 9px; border: 1px solid #cfc7b4; background: #fbfaf5; cursor: pointer; font-weight: normal; }
+  .amen-pick label:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); color: #22443a; }
+  .amen-pick input { width: auto; margin: 0; accent-color: var(--brand); }
+  #eAmen label { flex-direction: row; width: auto; gap: 6px; justify-content: flex-start; align-items: center; }
+  #eAmen input { width: 16px !important; min-width: 0 !important; height: 16px; padding: 0 !important; margin: 0; border: none; flex: none; box-shadow: none !important; }
 
   .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin-top: 14px; }
   .form-grid label { display: flex; flex-direction: column; font-size: .85rem; color: #4f4b43; gap: 4px; }
@@ -226,6 +243,7 @@
     <div class="detail-grid">
       <div>
         <table class="info" id="dInfo"></table>
+        <div class="lend" id="dLend"></div>
         <div style="margin-top:12px;font-size:.85rem;color:#736e62">位置</div>
         <div class="plan-wrap"><svg class="floor" id="dMap" viewBox="0 0 1000 600"></svg></div>
       </div>
@@ -267,7 +285,11 @@
       <label>樓層<input id="eFloor" maxlength="10" placeholder="例如 4、B1" oninput="drawEditMap()"></label>
       <label>容納人數<input id="eCap" type="number" min="0" max="5000"></label>
       <label>顯示名稱<input id="eName" disabled><span class="hint">由「類型＋人數」自動產生，預約借用頁面會顯示這個名稱</span></label>
-      <label class="full">設備<textarea id="eEquip" rows="2" placeholder="例如 投影機、麥克風、電腦、白板"></textarea></label>
+      <div class="full">
+        <div style="font-size:.85rem;color:#4f4b43">設備（勾選常見項目，或在下方自行輸入，以頓號分隔）</div>
+        <div class="amen-pick" id="eAmen"></div>
+        <textarea id="eEquip" rows="2" placeholder="例如 投影機、麥克風、電腦、白板" style="width:100%" oninput="syncAmenChecks()"></textarea>
+      </div>
       <label class="full">說明<textarea id="eDesc" rows="2" placeholder="其他補充說明"></textarea></label>
       <div class="full">
         <div style="font-size:.85rem;color:#4f4b43;margin-bottom:4px">平面圖位置（點一下平面圖設定位置，紅色為此空間）</div>
@@ -336,6 +358,7 @@ async function loadAll() {
   fillSelect($("fType"), META.types);
   $("typeList").innerHTML = META.types.map(t => `<option value="${esc(t)}">`).join("");
   $("buildingList").innerHTML = META.buildings.map(b => `<option value="${esc(b)}">`).join("");
+  renderAmenPick();
   $("updated").textContent = `狀態更新：${new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })}`;
   onBuildingChange(true);
   if (!mapFloor || !ROOMS.some(r => r.building === mapFloor.building && r.floor === mapFloor.floor)) {
@@ -571,6 +594,57 @@ function drawSchematicFloor(svg, building, floor, opt = {}) {
   }
 }
 
+// ---------------- 設備與可借用項目 ----------------
+const splitAmen = (t) => String(t || "").split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean);
+function amenityChips(text) {
+  const list = splitAmen(text);
+  return list.length ? `<div class="amen">${list.map(a => `<span>${esc(a)}</span>`).join("")}</div>` : "—";
+}
+
+let EQUIP = null, EQUIP_AT = 0;
+async function loadEquipment() {
+  if (EQUIP && Date.now() - EQUIP_AT < 60000) return EQUIP;
+  EQUIP = await api("/api/equipment");
+  EQUIP_AT = Date.now();
+  return EQUIP;
+}
+
+async function renderLend(r) {
+  const box = $("dLend");
+  box.innerHTML = `<h4>這間教室可以借什麼</h4><div class="muted"><span class="spinner sm"></span> 查詢器材剩餘數量…</div>`;
+  let eq = null;
+  try { eq = await loadEquipment(); } catch (e) { /* 器材查詢失敗時只顯示教室資訊 */ }
+  if (detailId !== r.id) return;
+  const rows = [`<div class="row"><b>教室本身</b><span>可線上申請借用（需管理員審核）</span></div>`,
+                `<div class="row"><b>教室鑰匙</b><span>隨教室一起借，免另外申請數量</span></div>`];
+  if (eq) {
+    for (const it of eq.items) {
+      const cls = it.available === 0 ? "none" : it.available <= Math.max(1, Math.floor(it.total / 4)) ? "low" : "";
+      rows.push(`<div class="row"><b>${esc(it.name)}</b><span class="left ${cls}">${it.available === 0 ? "已借完" : `剩 ${it.available} / ${it.total}`}${it.pending ? `<span class="muted">（另有 ${it.pending} 個待審核）</span>` : ""}</span></div>`);
+    }
+  } else rows.push(`<div class="row"><span class="muted">器材剩餘數量暫時無法查詢</span></div>`);
+  box.innerHTML = `<h4>這間教室可以借什麼${eq ? `<small>器材數量為 ${esc(eq.start_time)}–${esc(eq.end_time)} 的剩餘量</small>` : ""}</h4>${rows.join("")}`;
+}
+
+function renderAmenPick() {
+  const box = $("eAmen");
+  if (!box) return;
+  box.innerHTML = (META.amenities || []).map(a => `<label><input type="checkbox" value="${esc(a)}"> ${esc(a)}</label>`).join("");
+  box.addEventListener("change", () => {
+    const list = splitAmen($("eEquip").value);
+    box.querySelectorAll("input").forEach(i => {
+      const at = list.indexOf(i.value);
+      if (i.checked && at === -1) list.push(i.value);
+      if (!i.checked && at !== -1) list.splice(at, 1);
+    });
+    $("eEquip").value = list.join("、");
+  });
+}
+function syncAmenChecks() {
+  const list = splitAmen($("eEquip").value);
+  document.querySelectorAll("#eAmen input").forEach(i => { i.checked = list.includes(i.value); });
+}
+
 // ---------------- 詳細資訊 ----------------
 function openDetail(id) {
   const r = ROOMS.find(x => x.id === id);
@@ -583,7 +657,9 @@ function openDetail(id) {
     ["大樓", r.building], ["樓層", floorLabel(r.floor)], ["類型", r.room_type],
     ["容納人數", r.capacity ? r.capacity + " 人" : null], ["設備", r.equipment], ["說明", r.description],
   ];
-  $("dInfo").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${k === "目前狀態" ? statusTag(r) : esc(v || "—")}</td></tr>`).join("");
+  $("dInfo").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${k === "目前狀態" ? statusTag(r)
+    : k === "設備" ? amenityChips(v) : esc(v || "—")}</td></tr>`).join("");
+  renderLend(r);
   weekStart = null;
   loadWeek();
   if (r.floor) drawFloor($("dMap"), r.building, r.floor, { focus: r.id });
@@ -773,6 +849,7 @@ function openEdit(id) {
   $("eFloor").value = r.floor || "";
   $("eCap").value = r.capacity ?? "";
   $("eEquip").value = r.equipment || "";
+  syncAmenChecks();
   $("eDesc").value = r.description || "";
   editPos = r.map_x != null ? { x: r.map_x, y: r.map_y, w: r.map_w, h: r.map_h } : null;
   $("eMsg").textContent = ""; $("eMsg").className = "msg";

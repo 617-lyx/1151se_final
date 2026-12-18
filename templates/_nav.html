@@ -3,7 +3,6 @@
 <nav class="app-nav" aria-label="主要導覽">
   <div class="inner">
     <a class="brand" href="/" aria-label="回首頁">
-      <span class="logo">管</span>
       <span><b>管院空間整合系統</b><small>NCNU College of Management</small></span>
     </a>
     <button class="nav-toggle" type="button" aria-label="開啟選單" aria-expanded="false"><span></span><span></span><span></span></button>
@@ -17,6 +16,7 @@
       {% endif %}
     </div>
     <div class="right">
+      <button type="button" class="lang-btn" data-no-i18n onclick="setLang(window.I18N_LANG === 'en' ? 'zh' : 'en')" title="切換語言 / Switch language"><span class="lang-zh">English</span><span class="lang-en">中文</span></button>
       {% if user %}
       <details class="user-menu">
         <summary>

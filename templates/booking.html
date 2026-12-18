@@ -42,6 +42,29 @@
     .pill:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); color: #22443a; font-weight: 700; }
     .pill input { accent-color: var(--brand); width: 16px; height: 16px; margin: 0; }
 
+    /* 附帶借用器材（含剩餘數量） */
+    .eq-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+    .eq { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #cfc7b4; background: #fbfaf5; cursor: pointer; font-size: .92rem; }
+    .eq:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
+    .eq.out { opacity: .55; cursor: not-allowed; }
+    .eq input[type=checkbox] { accent-color: var(--brand); width: 16px; height: 16px; margin: 0; flex: none; }
+    .eq .nm { flex: 1; min-width: 0; }
+    .eq .nm small { display: block; font-size: .74rem; color: #736e62; }
+    .eq .nm small.low { color: #9a6416; } .eq .nm small.none { color: #9b2219; }
+    .eq select.qty { width: auto; padding: 3px 6px; font-size: .85rem; }
+    .eq select.qty:disabled { opacity: .5; }
+    .f .when { font-weight: normal; color: #9c968a; font-size: .78rem; margin-left: 6px; }
+
+    /* 器材庫存（管理員） */
+    table.inv input { border: 1px solid #cfc7b4; background: #fff; font: inherit; font-size: .9rem; }
+    table.inv input[type=number] { width: 80px; padding: 5px 8px; }
+    table.inv input.note { width: 100%; min-width: 140px; padding: 5px 8px; }
+    table.inv .left { white-space: nowrap; }
+    table.inv tr.off td { color: #9c968a; }
+    .inv-add { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+    .inv-add input { padding: 8px 10px; border: 1px solid #cfc7b4; }
+    .inv-add input[type=number] { width: 90px; }
+
     /* 當天可借用時間軸 */
     .timeline { margin: 4px 0 6px; }
     .tl-bar { position: relative; height: 34px; background: repeating-linear-gradient(90deg, #efebe0 0, #efebe0 calc(100%/14 - 1px), #ddd6c6 calc(100%/14 - 1px), #ddd6c6 calc(100%/14)); border-radius: 3px; overflow: hidden; border: 1px solid var(--line); }
@@ -160,6 +183,21 @@
         <div class="stat" data-go="borrowed"><div class="n" id="sBorrowed">–</div><div class="l">借出中</div></div>
         <div class="stat danger" data-go="overdue"><div class="n" id="sOverdue">–</div><div class="l">逾時未歸還</div></div>
       </div>
+
+      <section class="card" id="invCard">
+        <h2>器材庫存 <span class="sub">剩餘數量為「現在」的狀況；已核准與借出中的借用會佔用庫存</span></h2>
+        <div style="overflow-x:auto">
+          <table class="inv">
+            <thead><tr><th>器材</th><th>總數</th><th>目前剩餘</th><th>說明</th><th>狀態</th><th>操作</th></tr></thead>
+            <tbody id="invBody"><tr><td colspan="6" class="empty"><span class="spinner sm"></span> 載入中…</td></tr></tbody>
+          </table>
+        </div>
+        <form class="inv-add" id="invAdd" novalidate>
+          <input id="invName" maxlength="50" placeholder="新增器材名稱，例如 雷射筆" aria-label="新增器材名稱">
+          <input id="invTotal" type="number" min="0" max="999" value="1" aria-label="數量">
+          <button type="submit" class="ghost-btn">新增器材</button>
+        </form>
+      </section>
       {% else %}
       <div class="grid-two">
         <section class="card">
@@ -199,12 +237,8 @@
             </div>
 
             <div class="field">
-              <span class="f">附帶借用物品（可複選）</span>
-              <div class="pills">
-                {% for it in items %}
-                <label class="pill"><input type="checkbox" name="item" value="{{ it }}" {% if loop.first %}checked{% endif %}> {{ it }}</label>
-                {% endfor %}
-              </div>
+              <span class="f">附帶借用物品（可複選）<span class="when" id="eqWhen"></span></span>
+              <div class="eq-list" id="eqList"><div class="hint"><span class="spinner sm"></span> 查詢器材剩餘數量…</div></div>
             </div>
             <button type="submit" class="btn-main" id="submitBtn">送出借用申請</button>
           </form>
@@ -500,7 +534,7 @@
         const s = $("sTime").value, e = $("eTime").value, d = $("bDate").value;
         const btn = $("submitBtn");
         let state = "ok", msg = "";
-        const items = [...document.querySelectorAll('input[name="item"]:checked')];
+        const items = pickedItems().items;
         if (e <= s) { state = "bad"; msg = "結束時間必須晚於開始時間"; }
         else if (!d || d < TODAY) { state = "bad"; msg = "不能預約過去的日期"; }
         else if (d === TODAY) {
@@ -523,6 +557,8 @@
             state = "warn"; msg = `這個時段已有 ${pend.length} 筆待審核申請；管理員核准其中一筆後，其他申請會自動退件`;
           } else msg = `${s}–${e} 目前可以借用`;
         }
+        const sp = state !== "bad" && stockProblem();
+        if (sp) { state = "bad"; msg = sp; }
         $("availMsg").className = `avail ${state}`;
         $("availMsg").textContent = msg;
         btn.disabled = state === "bad";
@@ -533,6 +569,86 @@
             AVAIL.pending.map((p) => `<div class="tl-seg pending" style="${span(p.start, p.end)}" title="${esc(p.start)}–${esc(p.end)} 待審核"></div>`).join("") +
             (e > s ? `<div class="tl-sel ${state === "bad" ? "bad" : ""}" style="${span(s, e)}"></div>` : "");
         }
+      }
+
+      // ----- 器材剩餘數量
+      let STOCK = null, stockSeq = 0;
+      const PICK = { "鑰匙": { on: true, qty: 1 } };
+      async function loadStock() {
+        const d = $("bDate").value, s = $("sTime").value, e = $("eTime").value;
+        if (!d || !s || !e || e <= s) { renderStock(); return; }
+        const seq = ++stockSeq;
+        try {
+          const r = await UI.api(`/api/equipment?booking_date=${encodeURIComponent(d)}&start_time=${encodeURIComponent(s)}&end_time=${encodeURIComponent(e)}`);
+          if (seq !== stockSeq) return;
+          STOCK = r;
+        } catch (err) { if (seq === stockSeq) STOCK = null; }
+        renderStock();
+        checkSlot();
+      }
+      function renderStock() {
+        const room = $("roomSelect").value;
+        const rows = [];
+        if (room) {
+          const p = PICK["鑰匙"];
+          rows.push(`<label class="eq"><input type="checkbox" name="item" value="鑰匙" ${p.on ? "checked" : ""}>
+            <span class="nm">教室鑰匙<small>隨教室借用</small></span></label>`);
+        }
+        if (STOCK) {
+          $("eqWhen").textContent = `（剩餘數量：${STOCK.start_time}–${STOCK.end_time}）`;
+          for (const it of STOCK.items) {
+            const p = PICK[it.name] || (PICK[it.name] = { on: false, qty: 1 });
+            const max = Math.min(Math.max(it.available, 1), 20);
+            if (p.qty > max) p.qty = max;
+            const out = it.available === 0;
+            const cls = out ? "none" : it.available <= Math.max(1, Math.floor(it.total / 4)) ? "low" : "";
+            const note = out ? "這個時段已借完" : `剩 ${it.available} / ${it.total}${it.pending ? `・${it.pending} 個待審核` : ""}`;
+            rows.push(`<label class="eq ${out && !p.on ? "out" : ""}" title="${esc(it.note || "")}">
+              <input type="checkbox" name="item" value="${esc(it.name)}" ${p.on ? "checked" : ""} ${out && !p.on ? "disabled" : ""}>
+              <span class="nm">${esc(it.name)}<small class="${cls}">${note}</small></span>
+              <select class="qty" data-item="${esc(it.name)}" aria-label="${esc(it.name)} 數量" ${p.on ? "" : "disabled"}>
+                ${Array.from({ length: max }, (_, i) => `<option value="${i + 1}" ${p.qty === i + 1 ? "selected" : ""}>${i + 1}</option>`).join("")}
+              </select></label>`);
+          }
+        } else {
+          $("eqWhen").textContent = "";
+          rows.push(`<div class="hint">器材剩餘數量暫時無法查詢，送出時系統仍會檢查</div>`);
+        }
+        $("eqList").innerHTML = rows.join("");
+      }
+      $("eqList").addEventListener("change", (e) => {
+        const t = e.target;
+        if (t.name === "item") {
+          const p = PICK[t.value] || (PICK[t.value] = { on: false, qty: 1 });
+          p.on = t.checked;
+          const sel = t.closest(".eq").querySelector("select.qty");
+          if (sel) sel.disabled = !t.checked;
+        } else if (t.classList.contains("qty")) {
+          (PICK[t.dataset.item] ||= { on: true, qty: 1 }).qty = Number(t.value);
+        }
+        checkSlot();
+      });
+      function pickedItems() {
+        const room = $("roomSelect").value;
+        const items = [], quantities = {};
+        for (const [name, p] of Object.entries(PICK)) {
+          if (!p.on) continue;
+          if (name === "鑰匙" && !room) continue;
+          if (name !== "鑰匙" && !(STOCK && STOCK.items.some((x) => x.name === name))) continue;
+          items.push(name);
+          if (name !== "鑰匙") quantities[name] = p.qty;
+        }
+        return { items, quantities };
+      }
+      function stockProblem() {
+        if (!STOCK) return null;
+        const { items, quantities } = pickedItems();
+        for (const name of items) {
+          const it = STOCK.items.find((x) => x.name === name);
+          if (it && quantities[name] > it.available)
+            return it.available ? `${name} 在這個時段只剩 ${it.available} 個，請減少數量` : `${name} 在這個時段已經借完了，請取消勾選或改選其他時段`;
+        }
+        return null;
       }
 
       // ----- 一週狀況
@@ -571,9 +687,9 @@
         loadWeek();
       }));
 
-      async function refreshRoom() { await Promise.all([loadAvailability(), loadWeek()]); }
+      async function refreshRoom() { await Promise.all([loadAvailability(), loadWeek(), loadStock()]); }
 
-      $("roomSelect").addEventListener("change", () => { weekStart = null; refreshRoom(); });
+      $("roomSelect").addEventListener("change", () => { weekStart = null; renderStock(); refreshRoom(); });
       $("bDate").addEventListener("change", () => {
         // 日期改到別週時，一週狀況也跟著跳過去
         const d = new Date($("bDate").value + "T00:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
@@ -583,9 +699,9 @@
       $("sTime").addEventListener("change", () => {
         if ($("eTime").value <= $("sTime").value) $("eTime").value = SLOTS[Math.min(SLOTS.indexOf($("sTime").value) + 2, SLOTS.length - 1)];
         checkSlot();
+        loadStock();
       });
-      $("eTime").addEventListener("change", checkSlot);
-      form.addEventListener("change", (e) => { if (e.target.name === "item") checkSlot(); });
+      $("eTime").addEventListener("change", () => { checkSlot(); loadStock(); });
 
       // ----- 送出
       let submitting = false;
@@ -593,7 +709,7 @@
         e.preventDefault();
         if (submitting) return;
         const room = $("roomSelect").value, d = $("bDate").value, s = $("sTime").value, en = $("eTime").value;
-        const items = [...document.querySelectorAll('input[name="item"]:checked')].map((i) => i.value);
+        const { items, quantities } = pickedItems();
         if (!room && !items.length) return UI.toast("僅借用物品時，請至少勾選一項器材", "warn");
         const label = room || "僅借物品";
         const dup = ALL.find((b) => b.source !== "course" && b.user_id === ME && b.room_code === label && String(b.booking_date) === d &&
@@ -602,7 +718,7 @@
         submitting = true;
         const restore = UI.busy($("submitBtn"), "送出中");
         try {
-          const r = await UI.api("/api/bookings", { method: "POST", json: { room_code: room, booking_date: d, start_time: s, end_time: en, items } });
+          const r = await UI.api("/api/bookings", { method: "POST", json: { room_code: room, booking_date: d, start_time: s, end_time: en, items, quantities } });
           UI.toast(`借用申請已送出（#${r.id}），請等待管理員審核`, "ok");
           filter = "active";
           await Promise.all([loadList(), refreshRoom()]);
@@ -618,6 +734,67 @@
 
       refreshRoomFn = refreshRoom;
       loadRooms();
+    }
+
+    // ------------------------------------------------------------ 器材庫存（管理員）
+    if (IS_ADMIN) {
+      async function loadInventory() {
+        try {
+          const [all, now] = await Promise.all([UI.api("/api/equipment/all"), UI.api("/api/equipment")]);
+          const left = Object.fromEntries(now.items.map((x) => [x.name, x]));
+          $("invBody").innerHTML = all.length ? all.map((it) => {
+            const l = left[it.name];
+            return `<tr class="${it.active ? "" : "off"}" data-name="${esc(it.name)}">
+              <td><b>${esc(it.name)}</b></td>
+              <td><input type="number" class="total" min="0" max="999" value="${Number(it.total)}" aria-label="${esc(it.name)} 總數"></td>
+              <td class="left">${it.active && l ? `${l.available} / ${l.total}${l.pending ? `<span class="hint">（${l.pending} 待審核）</span>` : ""}` : "—"}</td>
+              <td><input class="note" maxlength="200" value="${esc(it.note || "")}" placeholder="（選填）" aria-label="${esc(it.name)} 說明"></td>
+              <td>${it.active ? "開放借用" : "停止出借"}</td>
+              <td style="white-space:nowrap">
+                <button type="button" class="act ok" data-inv="save">儲存</button>
+                ${it.active ? `<button type="button" class="act no" data-inv="del">${it.used_count ? "停止出借" : "刪除"}</button>`
+                            : `<button type="button" class="act lend" data-inv="on">恢復出借</button>`}
+              </td></tr>`;
+          }).join("") : `<tr><td colspan="6" class="empty">還沒有任何器材，請在下方新增</td></tr>`;
+        } catch (e) {
+          $("invBody").innerHTML = `<tr><td colspan="6" class="empty">${esc(e.message)}</td></tr>`;
+        }
+      }
+      $("invBody").addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-inv]");
+        if (!btn) return;
+        const tr = btn.closest("tr"), name = tr.dataset.name, act = btn.dataset.inv;
+        const total = Number(tr.querySelector(".total").value), note = tr.querySelector(".note").value;
+        if (act !== "del" && (!Number.isInteger(total) || total < 0 || total > 999)) return UI.toast("總數請輸入 0～999 的整數", "warn");
+        if (act === "del" && !(await UI.confirm({ title: "停止出借", message: `確定要讓「${name}」停止出借嗎？\n有借用紀錄的器材會保留紀錄，之後可以恢復出借。`, okText: "確定", danger: true }))) return;
+        const restore = UI.busy(btn);
+        try {
+          if (act === "del") {
+            const r = await UI.api(`/api/equipment/${encodeURIComponent(name)}`, { method: "DELETE" });
+            UI.toast(r.deleted ? `已刪除「${name}」` : `「${name}」已停止出借`, "ok");
+          } else {
+            const r = await UI.api(`/api/equipment/${encodeURIComponent(name)}`, { method: "PUT", json: { total, note, active: true } });
+            UI.toast(r.in_use_now > total ? `已儲存；注意目前有 ${r.in_use_now} 個外借中，超過新的總數` : `已儲存「${name}」`, r.in_use_now > total ? "warn" : "ok");
+          }
+          await loadInventory();
+        } catch (err) { UI.toast(err.message, "err"); restore(); }
+      });
+      $("invAdd").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = $("invName").value.trim(), total = Number($("invTotal").value);
+        if (!name) return UI.toast("請輸入器材名稱", "warn");
+        if (!Number.isInteger(total) || total < 0 || total > 999) return UI.toast("數量請輸入 0～999 的整數", "warn");
+        const restore = UI.busy(e.submitter || $("invAdd").querySelector("button"));
+        try {
+          await UI.api("/api/equipment", { method: "POST", json: { name, total } });
+          UI.toast(`已新增「${name}」`, "ok");
+          $("invName").value = ""; $("invTotal").value = 1;
+          await loadInventory();
+        } catch (err) { UI.toast(err.message, "err"); }
+        finally { restore(); }
+      });
+      loadInventory();
+      setInterval(() => { if (!document.hidden) loadInventory(); }, 60000);
     }
 
     loadList();

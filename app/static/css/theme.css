@@ -59,7 +59,8 @@ body.app :focus-visible { outline: 3px solid rgba(47, 93, 80, .45); outline-offs
   display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 1.1rem;
   font-family: var(--serif);
 }
-.app-nav .brand b { font-size: 1rem; letter-spacing: .02em; white-space: nowrap; }
+.app-nav .brand > span { border-left: 3px solid var(--brand); padding-left: 11px; }
+.app-nav .brand b { font-size: 1.08rem; letter-spacing: .06em; white-space: nowrap; color: var(--ink); }
 .app-nav .brand small { display: block; font-size: .7rem; color: var(--muted); font-weight: 500; letter-spacing: .04em; }
 .app-nav .links { display: flex; gap: 4px; margin-left: 8px; }
 .app-nav .links a {
@@ -290,3 +291,20 @@ body.app :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; 
 .toast.err { border-left-color: #d9746b; }
 .app-nav .brand small { font-family: var(--font); letter-spacing: .06em; }
 @media print { .app-footer { background: none; color: #555; } }
+
+body.app input:-webkit-autofill { -webkit-box-shadow: 0 0 0 40px #fff inset !important; -webkit-text-fill-color: var(--text); }
+
+/* ---------------------------------------------------------------- 語言切換 */
+html.i18n-pending body { visibility: hidden; }
+.lang-btn {
+  border: 1px solid var(--line); background: transparent; color: var(--text); padding: 7px 12px;
+  font-size: .85rem; letter-spacing: .06em; cursor: pointer; white-space: nowrap;
+}
+.lang-btn:hover { border-color: var(--brand); color: var(--brand); }
+.lang-btn .lang-en { display: none; }
+html.lang-en .lang-btn .lang-zh { display: none; }
+html.lang-en .lang-btn .lang-en { display: inline; }
+html.lang-en .img-wrap:not([data-fail]).failed::after { content: "Image unavailable"; }
+html.lang-en .plan-wrap.loading::after { content: "Loading floor plan…" !important; }
+html.lang-en .plan-wrap.failed::after { content: "Floor plan unavailable (needs internet); rooms are still clickable" !important; }
+html.lang-en body.app { letter-spacing: 0; }

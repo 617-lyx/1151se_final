@@ -226,6 +226,15 @@ def init_spaces_module():
 
 
 @app.on_event("startup")
+def init_booking_module():
+    # 器材庫存表與借用數量欄位（模組二）；需在模組一之後執行（bookings 欄位調整）
+    try:
+        booking_module.ensure_schema()
+    except Exception as e:
+        print(f"[模組二] 資料表初始化失敗：{e}")
+
+
+@app.on_event("startup")
 def init_schedule_module():
     # 建立模組三的 courses / course_preferences 資料表（CREATE TABLE IF NOT EXISTS，可重複執行）
     try:
