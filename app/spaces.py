@@ -48,7 +48,11 @@ FLOOR_PLANS = {
     ("管理學院", "2"): PLAN_BASE + "777272264.png",
     ("管理學院", "3"): PLAN_BASE + "510566206.png",
     ("管理學院", "4"): PLAN_BASE + "701063044.png",
-    ("管理學院", "5"): PLAN_BASE + "347424809.png",
+}
+# 各樓層建築物實際所在的 x 範圍：B1、1F 建築只在圖的右半邊，顯示時會裁掉左邊空白並置中
+PLAN_CONTENT = {
+    ("管理學院", "B1"): (2475, 5296),
+    ("管理學院", "1"): (1357, 5296),
 }
 DEFAULT_ROOM_SIZE = (400, 320)  # 管理員在官方平面圖上新增教室時的預設大小
 
@@ -94,7 +98,6 @@ OFFICIAL_POSITIONS = {
     "管427": (4518, 3853, 330, 436),
     "管406": (4351, 1716, 218, 367),
     "管405": (4119, 1716, 224, 367),
-    "管5003~5119": (2751, 2536, 4992, 3071),
 }
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 MAX_PANORAMA_WIDTH = 4096  # 超過多數手機 WebGL 的貼圖上限會無法顯示，上傳時自動縮小
@@ -211,6 +214,15 @@ def migrate_20261217_official_plan(cur):
         )
 
 
+def migrate_20261218_remove_5f(cur):
+    """系統不再提供 5 樓（教師研究室），刪除 5 樓空間（連同其預約紀錄）。"""
+    cur.execute("SELECT id FROM rooms WHERE building = '管理學院' AND floor = '5'")
+    ids = [r["id"] for r in cur.fetchall()]
+    if ids:
+        cur.execute("DELETE FROM bookings WHERE room_id = ANY(%s)", (ids,))
+        cur.execute("DELETE FROM rooms WHERE id = ANY(%s)", (ids,))
+
+
 def ensure_schema():
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(SCHEMA_SQL)
@@ -229,6 +241,8 @@ def ensure_schema():
         # 一次性資料調整
         if _run_once(cur, "20261217_official_plan"):
             migrate_20261217_official_plan(cur)
+        if _run_once(cur, "20261218_remove_5f"):
+            migrate_20261218_remove_5f(cur)
 
         # 補上尚未定位的平面圖座標（只限沒有官方平面圖的樓層，官方圖由管理員點選位置）
         cur.execute("SELECT DISTINCT building, floor FROM rooms WHERE map_x IS NULL")
@@ -346,10 +360,11 @@ def spaces_meta():
         cur.execute("SELECT DISTINCT room_type FROM rooms WHERE room_type IS NOT NULL ORDER BY room_type")
         types = [r["room_type"] for r in cur.fetchall()]
     plans = {f"{b}|{f}": url for (b, f), url in FLOOR_PLANS.items()}
+    content = {f"{b}|{f}": rng for (b, f), rng in PLAN_CONTENT.items()}
     return {
         "buildings": buildings, "floors": floors, "types": types,
         "map": {"w": MAP_W, "h": MAP_H},
-        "plan": {"w": PLAN_W, "h": PLAN_H, "crop": PLAN_CROP, "default_size": DEFAULT_ROOM_SIZE, "images": plans},
+        "plan": {"w": PLAN_W, "h": PLAN_H, "crop": PLAN_CROP, "default_size": DEFAULT_ROOM_SIZE, "images": plans, "content": content},
     }
 
 

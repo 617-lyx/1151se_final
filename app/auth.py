@@ -1,0 +1,343 @@
+"""
+共用功能：帳號註冊、審核、登入、登出（三個模組共用同一份 users 資料與 session）
+
+- 註冊：填寫帳號（學號／教職員編號）、姓名、Email、密碼、身分（學生或教師），送出後為「待審核」
+- 審核：管理員核准或退件（可加註審核意見），也可調整身分、重設密碼、停用帳號
+- 登入：帳號＋密碼，只有「已核准」的帳號可以登入
+- 登入後 session["user"] = {"id", "name", "role", "username"}，與各模組原本使用的格式相同
+
+密碼使用 PBKDF2-SHA256（Python 內建 hashlib）加鹽雜湊後儲存，資料庫中不存明碼。
+"""
+import hashlib
+import hmac
+import os
+import re
+import secrets
+from pathlib import Path
+from typing import Optional
+from urllib.parse import quote
+
+import psycopg2
+from psycopg2 import errors as pg_errors
+from psycopg2.extras import RealDictCursor
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+router = APIRouter()
+
+BASE_DIR = Path(__file__).resolve().parent
+TEMPLATE_DIR = BASE_DIR / "templates" if (BASE_DIR / "templates").exists() else BASE_DIR.parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
+
+ROLE_TEXT = {"user": "學生 / 一般使用者", "teacher": "教師", "admin": "空間管理員"}
+STATUS_TEXT = {"pending": "待審核", "approved": "已核准", "rejected": "已退件", "disabled": "已停用"}
+SELF_REGISTER_ROLES = ("user", "teacher")   # 管理員身分只能由管理員指派
+
+# 預設管理員帳號（第一次啟動時建立，登入後請立即修改密碼）
+DEFAULT_ADMIN = {"username": "admin", "name": "系統管理員", "password": "admin1234"}
+
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,30}$")
+PBKDF2_ROUNDS = 200_000
+
+
+def get_conn():
+    return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+
+
+# ---------------------------------------------------------------------------
+# 密碼雜湊
+# ---------------------------------------------------------------------------
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), PBKDF2_ROUNDS).hex()
+    return f"pbkdf2_sha256${PBKDF2_ROUNDS}${salt}${digest}"
+
+
+def verify_password(password: str, stored: Optional[str]) -> bool:
+    if not stored:
+        return False
+    try:
+        _, rounds, salt, digest = stored.split("$")
+        test = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds)).hex()
+        return hmac.compare_digest(test, digest)
+    except Exception:
+        return False
+
+
+def check_password_rule(password: str) -> Optional[str]:
+    if len(password) < 8:
+        return "密碼至少需要 8 個字元"
+    if not (re.search(r"[A-Za-z]", password) and re.search(r"\d", password)):
+        return "密碼需同時包含英文字母與數字"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 資料表擴充（沿用原本的 users 表，只新增欄位）
+# ---------------------------------------------------------------------------
+SCHEMA_SQL = """
+ALTER TABLE users ADD COLUMN IF NOT EXISTS username      VARCHAR(30);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email         VARCHAR(120);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS status        VARCHAR(20) NOT NULL DEFAULT 'approved';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS review_note   TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS reviewed_at   TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at    TIMESTAMPTZ NOT NULL DEFAULT now();
+"""
+
+
+def ensure_schema():
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(SCHEMA_SQL)
+        # 舊資料（以前只輸入姓名登入）沒有帳號：以 u<id> 當帳號，之後由管理員重設密碼才能登入
+        cur.execute("UPDATE users SET username = 'u' || id WHERE username IS NULL")
+        cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (lower(username))")
+        cur.execute("SELECT 1 FROM users WHERE lower(username) = %s", (DEFAULT_ADMIN["username"],))
+        if not cur.fetchone():
+            name = DEFAULT_ADMIN["name"]
+            cur.execute("SELECT 1 FROM users WHERE name = %s", (name,))
+            if cur.fetchone():
+                name = name + "（admin）"
+            cur.execute(
+                """INSERT INTO users (username, name, role, status, password_hash)
+                   VALUES (%s, %s, 'admin', 'approved', %s)""",
+                (DEFAULT_ADMIN["username"], name, hash_password(DEFAULT_ADMIN["password"])),
+            )
+
+
+# ---------------------------------------------------------------------------
+# 工具
+# ---------------------------------------------------------------------------
+def safe_next(next_url: Optional[str]) -> str:
+    """只允許站內網址，避免登入後被導向外部網站。"""
+    if next_url and next_url.startswith("/") and not next_url.startswith("//"):
+        return next_url
+    return "/"
+
+
+def current_user(request: Request):
+    return request.session.get("user")
+
+
+def require_admin_page(request: Request):
+    user = current_user(request)
+    if not user or user.get("role") != "admin":
+        raise HTTPException(403, "僅管理員可以使用此功能")
+    return user
+
+
+def render(request: Request, name: str, **ctx):
+    ctx.setdefault("user", current_user(request))
+    ctx.setdefault("role_text", ROLE_TEXT)
+    ctx.setdefault("status_text", STATUS_TEXT)
+    return templates.TemplateResponse(request=request, name=name, context=ctx)
+
+
+def pending_count() -> int:
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT count(*) AS n FROM users WHERE status = 'pending'")
+        return cur.fetchone()["n"]
+
+
+# ---------------------------------------------------------------------------
+# 登入／登出
+# ---------------------------------------------------------------------------
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "/", msg: str = ""):
+    if current_user(request):
+        return RedirectResponse(safe_next(next), status_code=303)
+    return render(request, "login.html", next=safe_next(next), msg=msg, error="", username="")
+
+
+@router.post("/login")
+def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/")):
+    username = username.strip()
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, username, name, role, status, password_hash, review_note FROM users WHERE lower(username) = lower(%s)",
+            (username,),
+        )
+        u = cur.fetchone()
+
+    def fail(msg):
+        return render(request, "login.html", next=safe_next(next), msg="", error=msg, username=username)
+
+    if not u or not verify_password(password, u["password_hash"]):
+        if u and not u["password_hash"] and u["status"] == "approved":
+            return fail("此帳號尚未設定密碼，請聯絡管理員重設密碼")
+        return fail("帳號或密碼錯誤")
+    if u["status"] == "pending":
+        return fail("帳號審核中，管理員核准後即可登入")
+    if u["status"] == "rejected":
+        return fail("帳號未通過審核" + (f"：{u['review_note']}" if u["review_note"] else ""))
+    if u["status"] == "disabled":
+        return fail("此帳號已被停用，請聯絡管理員")
+
+    request.session.clear()
+    request.session["user"] = {"id": u["id"], "name": u["name"], "role": u["role"], "username": u["username"]}
+    return RedirectResponse(safe_next(next), status_code=303)
+
+
+@router.post("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# 註冊
+# ---------------------------------------------------------------------------
+@router.get("/register", response_class=HTMLResponse)
+def register_page(request: Request):
+    if current_user(request):
+        return RedirectResponse("/", status_code=303)
+    return render(request, "register.html", error="", form={})
+
+
+@router.post("/register")
+def register(
+    request: Request,
+    username: str = Form(...),
+    name: str = Form(...),
+    email: str = Form(""),
+    role: str = Form("user"),
+    password: str = Form(...),
+    password2: str = Form(...),
+):
+    form = {"username": username.strip(), "name": name.strip(), "email": email.strip(), "role": role}
+
+    def fail(msg):
+        return render(request, "register.html", error=msg, form=form)
+
+    if not USERNAME_RE.match(form["username"]):
+        return fail("帳號需為 3～30 個英文字母、數字或 _ . -（建議使用學號或教職員編號）")
+    if not form["name"] or len(form["name"]) > 50:
+        return fail("請填寫姓名（50 字以內）")
+    if form["email"] and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", form["email"]):
+        return fail("Email 格式不正確")
+    if role not in SELF_REGISTER_ROLES:
+        return fail("身分只能選擇學生或教師")
+    rule = check_password_rule(password)
+    if rule:
+        return fail(rule)
+    if password != password2:
+        return fail("兩次輸入的密碼不一致")
+
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO users (username, name, email, role, status, password_hash)
+                   VALUES (%s, %s, %s, %s, 'pending', %s)""",
+                (form["username"], form["name"], form["email"] or None, role, hash_password(password)),
+            )
+    except pg_errors.UniqueViolation as e:
+        if "username" in str(e):
+            return fail("這個帳號已經有人註冊了")
+        return fail("這個姓名已經有人使用，請加上系級或其他可辨識的文字，例如「王小明（資管三）」")
+    return RedirectResponse("/login?msg=" + quote("註冊成功！管理員核准後即可登入"), status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# 我的帳號（修改密碼）
+# ---------------------------------------------------------------------------
+@router.get("/account", response_class=HTMLResponse)
+def account_page(request: Request):
+    if not current_user(request):
+        return RedirectResponse("/login?next=/account", status_code=303)
+    return render(request, "account.html", error="", ok="")
+
+
+@router.post("/account/password")
+def change_password(request: Request, old_password: str = Form(...), new_password: str = Form(...), new_password2: str = Form(...)):
+    user = current_user(request)
+    if not user:
+        return RedirectResponse("/login?next=/account", status_code=303)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT password_hash FROM users WHERE id = %s", (user["id"],))
+        row = cur.fetchone()
+        if not row or not verify_password(old_password, row["password_hash"]):
+            return render(request, "account.html", error="目前密碼不正確", ok="")
+        rule = check_password_rule(new_password)
+        if rule:
+            return render(request, "account.html", error=rule, ok="")
+        if new_password != new_password2:
+            return render(request, "account.html", error="兩次輸入的新密碼不一致", ok="")
+        cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(new_password), user["id"]))
+    return render(request, "account.html", error="", ok="密碼已更新")
+
+
+# ---------------------------------------------------------------------------
+# 管理員：帳號審核與管理
+# ---------------------------------------------------------------------------
+@router.get("/admin/users", response_class=HTMLResponse)
+def admin_users_page(request: Request, status: str = "pending", q: str = "", msg: str = ""):
+    user = current_user(request)
+    if not user:
+        return RedirectResponse("/login?next=/admin/users", status_code=303)
+    if user.get("role") != "admin":
+        raise HTTPException(403, "僅管理員可以使用此功能")
+    where, params = [], []
+    if status in STATUS_TEXT:
+        where.append("status = %s"); params.append(status)
+    if q.strip():
+        where.append("(username ILIKE %s OR name ILIKE %s OR email ILIKE %s)"); params += [f"%{q.strip()}%"] * 3
+    sql = ("SELECT id, username, name, email, role, status, review_note, created_at, reviewed_at, "
+           "(password_hash IS NOT NULL) AS has_password FROM users"
+           + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY created_at DESC, id DESC")
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+        cur.execute("SELECT status, count(*) AS n FROM users GROUP BY status")
+        counts = {r["status"]: r["n"] for r in cur.fetchall()}
+    return render(request, "admin_users.html", rows=rows, counts=counts, status=status, q=q, msg=msg)
+
+
+def _back(status: str, msg: str):
+    return RedirectResponse(f"/admin/users?status={quote(status)}&msg={quote(msg)}", status_code=303)
+
+
+@router.post("/admin/users/{user_id}/review")
+def review_user(request: Request, user_id: int, action: str = Form(...), note: str = Form(""), back: str = Form("pending")):
+    admin = require_admin_page(request)
+    if action not in ("approve", "reject", "disable", "enable"):
+        raise HTTPException(400, "未知的操作")
+    if user_id == admin["id"] and action in ("reject", "disable"):
+        return _back(back, "不能停用或退件自己的帳號")
+    new_status = {"approve": "approved", "reject": "rejected", "disable": "disabled", "enable": "approved"}[action]
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE users SET status = %s, review_note = %s, reviewed_at = now()
+               WHERE id = %s RETURNING username""",
+            (new_status, note.strip() or None, user_id),
+        )
+        row = cur.fetchone()
+    if not row:
+        return _back(back, "找不到該帳號")
+    return _back(back, f"已將 {row['username']} 設為「{STATUS_TEXT[new_status]}」")
+
+
+@router.post("/admin/users/{user_id}/role")
+def change_role(request: Request, user_id: int, role: str = Form(...), back: str = Form("all")):
+    admin = require_admin_page(request)
+    if role not in ROLE_TEXT:
+        raise HTTPException(400, "未知的身分")
+    if user_id == admin["id"] and role != "admin":
+        return _back(back, "不能移除自己的管理員身分")
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE users SET role = %s WHERE id = %s RETURNING username", (role, user_id))
+        row = cur.fetchone()
+    return _back(back, f"已將 {row['username']} 的身分改為「{ROLE_TEXT[role]}」" if row else "找不到該帳號")
+
+
+@router.post("/admin/users/{user_id}/reset-password")
+def reset_password(request: Request, user_id: int, back: str = Form("all")):
+    require_admin_page(request)
+    temp = "Ncnu" + secrets.token_hex(3)   # 例如 Ncnu3fa91c，符合密碼規則
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE users SET password_hash = %s WHERE id = %s RETURNING username", (hash_password(temp), user_id))
+        row = cur.fetchone()
+    if not row:
+        return _back(back, "找不到該帳號")
+    # 直接顯示在頁面上，不放進網址，避免臨時密碼留在瀏覽紀錄
+    return admin_users_page(request, status=back, msg=f"已重設 {row['username']} 的密碼為：{temp}（請通知對方登入後立即修改）")

@@ -105,6 +105,15 @@
             font-weight: bold;
         }
         .btn:hover { background-color: #1d4ed8; }
+        .auth-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        a.btn-login, a.btn-register { display: inline-block; padding: 8px 20px; border-radius: 6px; font-weight: bold; text-decoration: none; font-size: .95rem; }
+        a.btn-login { background: #2563eb; color: #fff; }
+        a.btn-login:hover { background: #1d4ed8; }
+        a.btn-register { border: 1px solid #2563eb; color: #2563eb; background: #fff; }
+        a.btn-register:hover { background: #eff6ff; }
+        .nav-link { color: #334155; text-decoration: none; font-weight: bold; font-size: .92rem; position: relative; }
+        .nav-link:hover { color: #2563eb; }
+        .nav-link .dot { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 999px; background: #ef4444; color: #fff; font-size: .75rem; text-align: center; vertical-align: 1px; }
     </style>
 </head>
 <body>
@@ -114,28 +123,27 @@
 
         {% if user %}
             <!-- 已登入狀態 -->
-            <div style="display: flex; align-items: center; gap: 14px;">
+            <div class="auth-actions">
                 <span>
-                    目前登入：<strong>{{ user.name }}</strong>
+                    <strong>{{ user.name }}</strong>
                     <span class="user-badge">
                         {% if user.role == 'admin' %}管理員{% elif user.role == 'teacher' %}教師{% else %}學生 / 一般使用者{% endif %}
                     </span>
                 </span>
+                {% if user.role == 'admin' %}
+                    <a href="/admin/users" class="nav-link">帳號審核{% if pending_count %}<span class="dot">{{ pending_count }}</span>{% endif %}</a>
+                {% endif %}
+                <a href="/account" class="nav-link">我的帳號</a>
                 <form action="/logout" method="post" style="margin: 0;">
                     <button type="submit" class="btn-logout">登出</button>
                 </form>
             </div>
         {% else %}
             <!-- 未登入狀態 -->
-            <form action="/login" method="post" class="auth-form">
-                <input type="text" name="username" placeholder="輸入學號或姓名" required>
-                <select name="role">
-                    <option value="user">學生 / 一般使用者</option>
-                    <option value="teacher">教師</option>
-                    <option value="admin">空間管理員</option>
-                </select>
-                <button type="submit" class="btn-login">登入</button>
-            </form>
+            <div class="auth-actions">
+                <a href="/login" class="btn-login">登入</a>
+                <a href="/register" class="btn-register">註冊</a>
+            </div>
         {% endif %}
     </div>
 
