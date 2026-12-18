@@ -12,7 +12,7 @@
     <div class="brand">
       <div class="logo">管</div>
       <h1>註冊帳號</h1>
-      <p>送出後需經管理員審核，核准後即可登入</p>
+      <p>註冊完成即可直接使用</p>
     </div>
     {% if error %}<div class="alert err">{{ error }}</div>{% endif %}
     <form method="post" action="/register">
@@ -36,7 +36,7 @@
       <div class="hint">至少 8 個字元，需包含英文字母與數字</div>
       <label for="password2">確認密碼</label>
       <input id="password2" name="password2" type="password" minlength="8" autocomplete="new-password" required>
-      <button class="btn-main" type="submit">送出註冊申請</button>
+      <button class="btn-main" type="submit">註冊並登入</button>
     </form>
     <div class="foot">已經有帳號？<a href="/login">登入</a></div>
   </div>
