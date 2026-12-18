@@ -274,6 +274,9 @@ CREATE TABLE IF NOT EXISTS spaces_migrations (
     ran_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 借用「僅借物品」時不指定教室，room_id 必須允許為空（舊資料庫建表時是 NOT NULL）
+ALTER TABLE bookings ALTER COLUMN room_id DROP NOT NULL;
+
 CREATE TABLE IF NOT EXISTS room_panoramas (
     room_id    INT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
     mime       VARCHAR(50) NOT NULL,
@@ -523,8 +526,22 @@ def list_spaces(
             + " ORDER BY (r0.building <> '管理學院'), r0.building, r0.floor, r0.room_code"
         cur.execute(sql, params)
         rows = cur.fetchall()
+        # 搜尋用：每間教室目前／之後排定的課程名稱與授課教師（讓使用者可用課名、老師找教室）
+        course_words = {}
+        if courses_ready(cur):
+            cur.execute(
+                """SELECT c.assigned_room_id AS room_id,
+                          array_agg(DISTINCT c.course_name) || array_agg(DISTINCT u.name) AS words
+                   FROM courses c JOIN users u ON u.id = c.teacher_id
+                   WHERE c.status = 'assigned' AND c.assigned_room_id IS NOT NULL
+                     AND COALESCE(c.repeat_until, c.course_date) >= %(today)s
+                   GROUP BY c.assigned_room_id""",
+                params,
+            )
+            course_words = {r["room_id"]: r["words"] for r in cur.fetchall()}
     for r in rows:
         r.update(official_photos(r["room_code"]))
+        r["course_words"] = course_words.get(r["id"], [])
     return rows
 
 
