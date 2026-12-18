@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>我的帳號｜管院空間與教學資源整合系統</title>
+{% include "_auth_style.html" %}
+<style>
+  .info { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; font-size: .93rem; }
+  .info div { display: flex; justify-content: space-between; padding: 4px 0; }
+  .info span { color: #64748b; }
+  h2 { font-size: 1.05rem; margin: 24px 0 0; color: #1e293b; }
+</style>
+</head>
+<body>
+<div class="auth-wrap">
+  <div class="auth-card">
+    <a class="back" href="/">← 回首頁</a>
+    <div class="brand"><div class="logo">管</div><h1>我的帳號</h1></div>
+    <div class="info">
+      <div><span>帳號</span><b>{{ user.username }}</b></div>
+      <div><span>姓名</span><b>{{ user.name }}</b></div>
+      <div><span>身分</span><b>{{ role_text.get(user.role, user.role) }}</b></div>
+    </div>
+    <h2>修改密碼</h2>
+    {% if ok %}<div class="alert ok" style="margin-top:12px">{{ ok }}</div>{% endif %}
+    {% if error %}<div class="alert err" style="margin-top:12px">{{ error }}</div>{% endif %}
+    <form method="post" action="/account/password">
+      <label for="old">目前密碼</label>
+      <input id="old" name="old_password" type="password" autocomplete="current-password" required>
+      <label for="new">新密碼</label>
+      <div class="pw">
+        <input id="new" name="new_password" type="password" minlength="8" autocomplete="new-password" required>
+        <button type="button" onclick="togglePw(this)">顯示</button>
+      </div>
+      <div class="hint">至少 8 個字元，需包含英文字母與數字</div>
+      <label for="new2">確認新密碼</label>
+      <input id="new2" name="new_password2" type="password" minlength="8" autocomplete="new-password" required>
+      <button class="btn-main" type="submit">更新密碼</button>
+    </form>
+  </div>
+</div>
+</body>
+</html>

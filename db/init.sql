@@ -31,7 +31,6 @@ INSERT INTO users (name, role) VALUES ('測試學生', 'user'), ('空間管理�
 ON CONFLICT DO NOTHING;
 
 INSERT INTO rooms (room_code, name) VALUES
-    ('管5003~5119', '教師研究室'),
     ('管457', '一般教室 (60人)'),
     ('管451', '研討室 (20人)'),
     ('管443', '一般教室 (50人)'),
