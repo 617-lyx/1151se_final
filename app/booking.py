@@ -7,6 +7,8 @@
 - 申請人本人或管理員可取消尚在待審核／已核准狀態的預約
 - 管理員（session 中 role == 'admin'）可審核（核准／退件）與器材領還（借出／歸還）
 - 核准一筆借用時，同一教室、時間重疊、仍在待審核的其他申請會自動退件並註明原因
+- 器材有庫存總量（equipment 表，管理員可調整）；申請與核准時都會檢查該時段剩餘數量
+  已核准／借出中的借用才會佔用庫存，借出後逾時未歸還的器材也算在外借中；待審核只做提示
 
 規則
 - 借用日期不能早於今天，最遠可預約 180 天後；時段限 08:00–22:00，且結束時間要晚於開始時間
@@ -14,10 +16,11 @@
 - 「檢查 → 寫入」以 PostgreSQL advisory lock 包住，同一教室的申請／核准會依序處理，避免同時送出造成重複預約
 """
 import os
+import re
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -44,9 +47,34 @@ templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 TW_TZ = timezone(timedelta(hours=8))
 OPEN_TIME, CLOSE_TIME = time(8, 0), time(22, 0)
 MAX_DAYS_AHEAD = 180
-ITEM_CHOICES = ("鑰匙", "投影筆", "筆電")
+KEY_ITEM = "鑰匙"                              # 教室鑰匙：跟著教室借，不算庫存
+DEFAULT_EQUIPMENT = [("投影筆", 5), ("筆電", 10), ("麥克風", 4), ("HDMI 轉接頭", 6), ("延長線", 6)]
+MAX_QTY = 20                                 # 單筆申請同一器材最多借幾個
 ACTIVE = ("approved", "borrowed")            # 確定會使用該空間的狀態
 BOOKING_LOCK_KEY = 20001                     # advisory lock：(BOOKING_LOCK_KEY, room_id)
+EQUIP_LOCK_KEY = 20002                       # advisory lock：器材庫存的檢查與寫入依序處理
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS equipment (
+    name       VARCHAR(50) PRIMARY KEY,
+    total      INT NOT NULL CHECK (total >= 0),
+    sort_order INT NOT NULL DEFAULT 0,
+    active     BOOLEAN NOT NULL DEFAULT TRUE,
+    note       TEXT
+);
+ALTER TABLE booking_items ADD COLUMN IF NOT EXISTS quantity INT NOT NULL DEFAULT 1;
+"""
+
+
+def ensure_schema():
+    """建立器材庫存表、借用物品數量欄位；第一次建立時放入預設器材（可重複執行）。"""
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(SCHEMA_SQL)
+        cur.execute("SELECT COUNT(*) AS n FROM equipment")
+        if cur.fetchone()["n"] == 0:
+            for i, (name, total) in enumerate(DEFAULT_EQUIPMENT):
+                cur.execute("INSERT INTO equipment (name, total, sort_order) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                            (name, total, i))
 
 
 @contextmanager
@@ -121,6 +149,80 @@ def hm(t: time) -> str:
 
 
 # ---------------------------------------------------------------------------
+# 器材庫存
+# ---------------------------------------------------------------------------
+def equipment_stock(cur, d: date, start: time, end: time, exclude_id: int = 0) -> list:
+    """每項器材在 d 日 start～end 的庫存狀況。
+    used：已核准／借出中且時間重疊，加上借出後尚未歸還（逾時）的數量；pending：時間重疊的待審核數量。"""
+    cur.execute(
+        """SELECT e.name, e.total, e.note,
+                  COALESCE(SUM(bi.quantity) FILTER (WHERE b.status IN ('approved', 'borrowed')), 0)::INT AS used,
+                  COALESCE(SUM(bi.quantity) FILTER (WHERE b.status = 'pending'), 0)::INT AS pending
+           FROM equipment e
+           LEFT JOIN booking_items bi ON bi.item_name = e.name
+           LEFT JOIN bookings b ON b.id = bi.booking_id AND b.id <> %(ex)s AND (
+                (b.booking_date = %(d)s AND b.status IN ('pending', 'approved', 'borrowed')
+                 AND NOT (b.end_time <= %(s)s OR b.start_time >= %(e)s))
+             OR (b.status = 'borrowed' AND (b.booking_date < %(d)s OR (b.booking_date = %(d)s AND b.end_time <= %(s)s))))
+           WHERE e.active
+           GROUP BY e.name, e.total, e.note, e.sort_order
+           ORDER BY e.sort_order, e.name""",
+        {"d": d, "s": start, "e": end, "ex": exclude_id},
+    )
+    out = []
+    for r in cur.fetchall():
+        r["available"] = max(r["total"] - r["used"], 0)
+        out.append(r)
+    return out
+
+
+def normalize_items(cur, names: List[str], qty: Dict[str, int], has_room: bool) -> Dict[str, int]:
+    """整理申請的物品與數量，檢查是否為目前開放借用的器材。"""
+    cur.execute("SELECT name, total FROM equipment WHERE active")
+    totals = {r["name"]: r["total"] for r in cur.fetchall()}
+    out: Dict[str, int] = {}
+    for raw in names:
+        name = (raw or "").strip()
+        if not name or name in out:
+            continue
+        if name != KEY_ITEM and name not in totals:
+            raise HTTPException(400, f"不支援的借用物品：{name}")
+        raw_n = qty.get(name, 1)
+        n = 1 if raw_n is None else int(raw_n)
+        if name == KEY_ITEM:
+            if not has_room:
+                raise HTTPException(400, "教室鑰匙需搭配借用教室，僅借用物品時不能借鑰匙")
+            n = 1
+        if n < 1 or n > MAX_QTY:
+            raise HTTPException(400, f"{name} 的數量需介於 1～{MAX_QTY}")
+        if name != KEY_ITEM and n > totals[name]:
+            raise HTTPException(400, f"{name} 總共只有 {totals[name]} 個，請減少數量")
+        out[name] = n
+    return out
+
+
+def check_stock(cur, items: Dict[str, int], d: date, start: time, end: time, exclude_id: int = 0):
+    """庫存不足就擋下（呼叫前請先取得 EQUIP_LOCK_KEY 鎖）。"""
+    want = {k: v for k, v in items.items() if k != KEY_ITEM}
+    if not want:
+        return
+    stock = {r["name"]: r for r in equipment_stock(cur, d, start, end, exclude_id)}
+    for name, n in want.items():
+        r = stock.get(name)
+        avail = r["available"] if r else 0
+        if n > avail:
+            raise HTTPException(409, f"{name} 在 {hm(start)}–{hm(end)} 只剩 {avail} 個可借（你申請 {n} 個），請減少數量或改選其他時段")
+
+
+def lock_equipment(cur):
+    cur.execute("SELECT pg_advisory_xact_lock(%s, 0)", (EQUIP_LOCK_KEY,))
+
+
+ITEMS_AGG = ("COALESCE(array_agg(bi.item_name || CASE WHEN bi.quantity > 1 THEN ' ×' || bi.quantity ELSE '' END "
+             "ORDER BY bi.id) FILTER (WHERE bi.item_name IS NOT NULL), '{}')")
+
+
+# ---------------------------------------------------------------------------
 # 資料模型
 # ---------------------------------------------------------------------------
 class BookingIn(BaseModel):
@@ -130,6 +232,14 @@ class BookingIn(BaseModel):
     start_time: time
     end_time: time
     items: List[str] = []
+    quantities: Dict[str, int] = {}        # 器材數量，例如 {"筆電": 2}；沒給就是 1
+
+
+class EquipmentIn(BaseModel):
+    name: Optional[str] = Field(None, max_length=50)
+    total: int = Field(..., ge=0, le=999)
+    note: Optional[str] = Field(None, max_length=200)
+    active: bool = True
 
 
 class ReviewIn(BaseModel):
@@ -145,7 +255,7 @@ def booking_page(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="booking.html",
-        context={"user": request.session.get("user"), "items": ITEM_CHOICES,
+        context={"user": request.session.get("user"),
                  "today": today_tw().isoformat(),
                  "max_date": (today_tw() + timedelta(days=MAX_DAYS_AHEAD)).isoformat()},
     )
@@ -266,16 +376,12 @@ def create_booking(data: BookingIn, request: Request):
         raise HTTPException(400, f"可借用時段為 {hm(OPEN_TIME)}–{hm(CLOSE_TIME)}")
     if data.booking_date == today and data.start_time < datetime.now(TW_TZ).time():
         raise HTTPException(400, "開始時間已經過了，請選擇之後的時段")
-    items = list(dict.fromkeys(i.strip() for i in data.items if i and i.strip()))
-    bad = [i for i in items if i not in ITEM_CHOICES]
-    if bad:
-        raise HTTPException(400, f"不支援的借用物品：{'、'.join(bad)}")
-
     is_item_only = not data.room_code
-    if is_item_only and not items:
+    if is_item_only and not any(i and i.strip() for i in data.items):
         raise HTTPException(400, "僅借用物品時，請至少勾選一項器材")
 
     with get_conn() as conn, conn.cursor() as cur:
+        items = normalize_items(cur, data.items, data.quantities, not is_item_only)
         room_id = None
         if not is_item_only:
             cur.execute("SELECT id FROM rooms WHERE room_code = %s", (data.room_code,))
@@ -288,6 +394,9 @@ def create_booking(data: BookingIn, request: Request):
             hit = find_active_overlap(cur, room_id, data.booking_date, data.start_time, data.end_time)
             if hit:
                 raise HTTPException(409, f"{hm(hit['start_time'])}–{hm(hit['end_time'])} 已有核准的借用，請改選其他時段")
+        if any(k != KEY_ITEM for k in items):
+            lock_equipment(cur)
+            check_stock(cur, items, data.booking_date, data.start_time, data.end_time)
 
         cur.execute(
             """INSERT INTO bookings (room_id, user_id, booking_date, start_time, end_time)
@@ -295,8 +404,9 @@ def create_booking(data: BookingIn, request: Request):
             (room_id, user["id"], data.booking_date, data.start_time, data.end_time),
         )
         booking_id = cur.fetchone()["id"]
-        for item in items:
-            cur.execute("INSERT INTO booking_items (booking_id, item_name) VALUES (%s, %s)", (booking_id, item))
+        for item, n in items.items():
+            cur.execute("INSERT INTO booking_items (booking_id, item_name, quantity) VALUES (%s, %s, %s)",
+                        (booking_id, item, n))
         return {"id": booking_id, "status": "pending"}
 
 
@@ -308,7 +418,7 @@ def list_bookings(request: Request):
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             f"""SELECT b.*, COALESCE(r.room_code, '僅借物品') AS room_code, u.name AS user_name,
-                       COALESCE(array_agg(bi.item_name) FILTER (WHERE bi.item_name IS NOT NULL), '{{}}') AS items,
+                       {ITEMS_AGG} AS items,
                        'booking' AS source, NULL::TEXT AS title
                 FROM bookings b
                 LEFT JOIN rooms r ON b.room_id = r.id
@@ -383,6 +493,15 @@ def review_booking(booking_id: int, data: ReviewIn, request: Request):
             raise HTTPException(400, "這筆申請已經不是「待審核」狀態，可能已被處理，請重新整理")
 
         auto_rejected = []
+        if data.approved:
+            cur.execute("SELECT item_name, quantity FROM booking_items WHERE booking_id = %s", (booking_id,))
+            want = {r["item_name"]: r["quantity"] for r in cur.fetchall()}
+            if any(k != KEY_ITEM for k in want):
+                lock_equipment(cur)
+                try:
+                    check_stock(cur, want, row["booking_date"], row["start_time"], row["end_time"], exclude_id=booking_id)
+                except HTTPException as e:
+                    raise HTTPException(409, "無法核准：" + e.detail)
         if data.approved and row["room_id"] is not None:
             check_course_conflict(cur, row["room_id"], row["booking_date"], row["start_time"], row["end_time"])
             hit = find_active_overlap(cur, row["room_id"], row["booking_date"], row["start_time"], row["end_time"],
@@ -424,3 +543,91 @@ def handover(booking_id: int, action: str, request: Request):
         status = "borrowed" if action == "borrow" else "returned"
         cur.execute("UPDATE bookings SET status = %s WHERE id = %s", (status, booking_id))
         return {"id": booking_id, "status": status}
+
+
+# ---------------------------------------------------------------------------
+# 器材庫存 API
+# ---------------------------------------------------------------------------
+@router.get("/api/equipment")
+def get_equipment(booking_date: Optional[date] = None, start_time: Optional[time] = None,
+                  end_time: Optional[time] = None):
+    """各器材在指定時段的剩餘數量（公開資訊）；沒給時段就看「現在起 1 小時」。"""
+    now = datetime.now(TW_TZ)
+    d = booking_date or now.date()
+    s = start_time or (now.time().replace(second=0, microsecond=0) if d == now.date() else OPEN_TIME)
+    e = end_time or (datetime.combine(d, s) + timedelta(hours=1)).time()
+    if e <= s:
+        e = time(23, 59)
+    with get_conn() as conn, conn.cursor() as cur:
+        rows = equipment_stock(cur, d, s, e)
+    return {"booking_date": d, "start_time": hm(s), "end_time": hm(e), "key_item": KEY_ITEM,
+            "items": [{"name": r["name"], "total": r["total"], "available": r["available"],
+                       "pending": r["pending"], "note": r["note"]} for r in rows]}
+
+
+@router.get("/api/equipment/all")
+def list_equipment_admin(request: Request):
+    require_admin(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT e.*, (SELECT COUNT(*) FROM booking_items bi WHERE bi.item_name = e.name)::INT AS used_count
+                       FROM equipment e ORDER BY e.active DESC, e.sort_order, e.name""")
+        return cur.fetchall()
+
+
+@router.post("/api/equipment")
+def add_equipment(data: EquipmentIn, request: Request):
+    require_admin(request)
+    name = re.sub(r"\s+", " ", (data.name or "")).strip()
+    if not name:
+        raise HTTPException(400, "請輸入器材名稱")
+    if name == KEY_ITEM:
+        raise HTTPException(400, "鑰匙跟著教室借用，不需要設定庫存")
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT active FROM equipment WHERE name = %s", (name,))
+        old = cur.fetchone()
+        if old and old["active"]:
+            raise HTTPException(409, f"器材「{name}」已存在")
+        cur.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM equipment")
+        order = cur.fetchone()["n"]
+        cur.execute(
+            """INSERT INTO equipment (name, total, note, sort_order, active) VALUES (%s, %s, %s, %s, TRUE)
+               ON CONFLICT (name) DO UPDATE SET total = EXCLUDED.total, note = EXCLUDED.note, active = TRUE""",
+            (name, data.total, (data.note or "").strip() or None, order))
+        return {"name": name, "total": data.total}
+
+
+@router.put("/api/equipment/{name}")
+def update_equipment(name: str, data: EquipmentIn, request: Request):
+    require_admin(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        lock_equipment(cur)
+        cur.execute("UPDATE equipment SET total = %s, note = %s, active = %s WHERE name = %s RETURNING name",
+                    (data.total, (data.note or "").strip() or None, data.active, name))
+        if not cur.fetchone():
+            raise HTTPException(404, "找不到該器材")
+        # 庫存調少時，提醒目前已核准的借用是否超過新的數量（不會自動取消）
+        now = datetime.now(TW_TZ)
+        cur.execute(
+            """SELECT COALESCE(SUM(bi.quantity), 0)::INT AS n FROM booking_items bi JOIN bookings b ON b.id = bi.booking_id
+               WHERE bi.item_name = %s AND (b.status = 'borrowed'
+                     OR (b.status = 'approved' AND b.booking_date = %s AND b.start_time <= %s AND b.end_time > %s))""",
+            (name, now.date(), now.time(), now.time()))
+        out_now = cur.fetchone()["n"]
+        return {"name": name, "total": data.total, "active": data.active, "in_use_now": out_now}
+
+
+@router.delete("/api/equipment/{name}")
+def delete_equipment(name: str, request: Request):
+    """有借用紀錄的器材改為停止出借（保留紀錄）；從沒借過的直接刪除。"""
+    require_admin(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*)::INT AS n FROM booking_items WHERE item_name = %s", (name,))
+        if cur.fetchone()["n"]:
+            cur.execute("UPDATE equipment SET active = FALSE WHERE name = %s RETURNING name", (name,))
+            if not cur.fetchone():
+                raise HTTPException(404, "找不到該器材")
+            return {"name": name, "deleted": False, "active": False}
+        cur.execute("DELETE FROM equipment WHERE name = %s RETURNING name", (name,))
+        if not cur.fetchone():
+            raise HTTPException(404, "找不到該器材")
+        return {"name": name, "deleted": True}

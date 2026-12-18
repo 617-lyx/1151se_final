@@ -1,14 +1,15 @@
 <style>
   * { box-sizing: border-box; }
   .auth-wrap { min-height: calc(100vh - 220px); display: flex; align-items: center; justify-content: center; padding: 10px 0 20px; }
-  .auth-card { background: #fff; width: 100%; max-width: 420px; border-radius: 3px; box-shadow: 0 8px 28px rgba(30,30,30,.08); padding: 34px 34px 28px; }
+  .auth-card { background: #fff; width: 100%; max-width: 420px; border-radius: 3px; border: 1px solid var(--line); border-top: 3px solid var(--brand); padding: 34px 34px 28px; }
   .auth-card.wide { max-width: 520px; }
   .auth-card .brand { text-align: center; margin-bottom: 22px; }
-  .auth-card .brand .logo { width: 52px; height: 52px; border-radius: 3px; background: var(--brand); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: 600; font-family: var(--serif); }
+  .auth-card .brand .eyebrow { display: inline-block; font-size: .72rem; letter-spacing: .2em; text-transform: uppercase; color: var(--brand); padding-bottom: 10px; border-bottom: 1px solid var(--line); }
   .auth-card .brand h1 { font-size: 1.35rem; margin: 12px 0 4px; color: #26302b; }
   .auth-card .brand p { margin: 0; color: #736e62; font-size: .92rem; }
   label { display: block; font-size: .88rem; color: #4f4b43; margin: 14px 0 6px; font-weight: bold; }
   label .opt { font-weight: normal; color: #9c968a; }
+  input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus { -webkit-box-shadow: 0 0 0 40px #fff inset !important; -webkit-text-fill-color: var(--text); }
   input, select { width: 100%; padding: 11px 12px; border: 1px solid #cfc7b4; border-radius: 3px; font-size: 1rem; font-family: inherit; background: #fff; }
   input:focus, select:focus { outline: none; border-color: #2f5d50; box-shadow: 0 0 0 3px rgba(47,93,80,.15); }
   .hint { font-size: .8rem; color: #9c968a; margin-top: 5px; }

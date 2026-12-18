@@ -356,6 +356,33 @@ def migrate_20261217_official_plan(cur):
         )
 
 
+# 教室設備：管理員編輯時可直接勾選的常見項目
+AMENITY_CHOICES = ["冷氣", "投影機", "投影布幕", "大型螢幕", "互動觸控螢幕", "白板", "黑板", "麥克風", "音響",
+                   "講桌電腦", "視訊會議設備", "無線投影", "可移動桌椅", "插座", "Wi-Fi"]
+# 依類型帶入的預設設備（只套用在尚未填寫設備的空間，之後由管理員逐間修正）
+DEFAULT_AMENITIES = [
+    ("個案階梯教室", "冷氣、投影機、投影布幕、麥克風、音響、講桌電腦、Wi-Fi"),
+    ("個案教室", "冷氣、投影機、投影布幕、白板、麥克風、音響、Wi-Fi"),
+    ("一般教室", "冷氣、投影機、投影布幕、白板、麥克風、Wi-Fi"),
+    ("未來教室", "冷氣、互動觸控螢幕、無線投影、可移動桌椅、插座、Wi-Fi"),
+    ("會議廳", "冷氣、投影機、投影布幕、麥克風、音響、講桌電腦、Wi-Fi"),
+    ("會議室", "冷氣、大型螢幕、白板、視訊會議設備、Wi-Fi"),
+    ("研討室", "冷氣、大型螢幕、白板、Wi-Fi"),
+    ("研究室", "冷氣、白板、插座、Wi-Fi"),
+]
+
+
+def migrate_20261218_default_amenities(cur):
+    """尚未填寫設備的空間，依類型帶入常見設備。"""
+    cur.execute("SELECT id, room_type, name FROM rooms WHERE equipment IS NULL OR btrim(equipment) = ''")
+    for r in cur.fetchall():
+        text = f"{r['room_type'] or ''} {r['name'] or ''}"
+        for key, value in DEFAULT_AMENITIES:
+            if key in text:
+                cur.execute("UPDATE rooms SET equipment = %s WHERE id = %s", (value, r["id"]))
+                break
+
+
 def migrate_20261218_remove_5f(cur):
     """系統不再提供 5 樓（教師研究室），刪除 5 樓空間（連同其預約紀錄）。"""
     cur.execute("SELECT id FROM rooms WHERE building = '管理學院' AND floor = '5'")
@@ -385,6 +412,8 @@ def ensure_schema():
             migrate_20261217_official_plan(cur)
         if _run_once(cur, "20261218_remove_5f"):
             migrate_20261218_remove_5f(cur)
+        if _run_once(cur, "20261218_default_amenities"):
+            migrate_20261218_default_amenities(cur)
 
         # 補上尚未定位的平面圖座標（只限沒有官方平面圖的樓層，官方圖由管理員點選位置）
         cur.execute("SELECT DISTINCT building, floor FROM rooms WHERE map_x IS NULL")
@@ -562,7 +591,7 @@ def spaces_meta():
     plans = {f"{b}|{f}": url for (b, f), url in FLOOR_PLANS.items()}
     content = {f"{b}|{f}": rng for (b, f), rng in PLAN_CONTENT.items()}
     return {
-        "buildings": buildings, "floors": floors, "types": types,
+        "buildings": buildings, "floors": floors, "types": types, "amenities": AMENITY_CHOICES,
         "map": {"w": MAP_W, "h": MAP_H},
         "plan": {"w": PLAN_W, "h": PLAN_H, "crop": PLAN_CROP, "default_size": DEFAULT_ROOM_SIZE, "images": plans, "content": content},
     }
@@ -591,7 +620,7 @@ def space_bookings(room_id: int, request: Request, week_start: Optional[date] = 
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """SELECT b.id, b.booking_date, b.start_time, b.end_time, b.status, u.name AS user_name,
-                      COALESCE(array_agg(bi.item_name) FILTER (WHERE bi.item_name IS NOT NULL), '{}') AS items
+                      COALESCE(array_agg(bi.item_name || CASE WHEN COALESCE(bi.quantity, 1) > 1 THEN ' ×' || bi.quantity ELSE '' END) FILTER (WHERE bi.item_name IS NOT NULL), '{}') AS items
                FROM bookings b
                JOIN users u ON u.id = b.user_id
                LEFT JOIN booking_items bi ON bi.booking_id = b.id
