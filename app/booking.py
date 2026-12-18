@@ -76,7 +76,7 @@ def check_course_conflict(room_id: int, booking_date: date, start_time: time, en
 # 資料模型
 # ---------------------------------------------------------------------------
 class BookingIn(BaseModel):
-    room_code: str
+    room_code: Optional[str] = None
     user_id: Optional[int] = None
     booking_date: date
     start_time: time
@@ -182,35 +182,43 @@ def create_booking(data: BookingIn, request: Request):
     user = require_login(request)
     if data.end_time <= data.start_time:
         raise HTTPException(400, "結束時間要晚於開始時間")
+
+    # 判斷是否為單獨借工具
+    is_item_only = not data.room_code or data.room_code == ""
+    if is_item_only and not data.items:
+        raise HTTPException(400, "僅借用物品時，請至少勾選一項器材")
+
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT id FROM rooms WHERE room_code = %s", (data.room_code,))
-        room = cur.fetchone()
-        if not room:
-            raise HTTPException(404, "找不到教室")
+        room_id = None
+        if not is_item_only:
+            cur.execute("SELECT id FROM rooms WHERE room_code = %s", (data.room_code,))
+            room = cur.fetchone()
+            if not room:
+                raise HTTPException(404, "找不到教室")
+            room_id = room["id"]
 
-        # 1. 檢查是否與模組三「已排定」的課程（含每週重複）重疊
-        check_course_conflict(room["id"], data.booking_date, data.start_time, data.end_time)
+            # 有借教室才需要檢查與排課／其他預約的時段重疊
+            check_course_conflict(room_id, data.booking_date, data.start_time, data.end_time)
 
-        # 2. 檢查同一教室同一天是否與模組二已核准或借出中的時段重疊
-        cur.execute(
-            """
-            SELECT id FROM bookings
-            WHERE room_id = %s
-              AND booking_date = %s
-              AND status IN ('approved', 'borrowed')
-              AND NOT (end_time <= %s OR start_time >= %s)
-            """,
-            (room["id"], data.booking_date, data.start_time, data.end_time),
-        )
-        if cur.fetchone():
-            raise HTTPException(409, "該時段已有核准或借出中的預約")
+            cur.execute(
+                """
+                SELECT id FROM bookings
+                WHERE room_id = %s
+                  AND booking_date = %s
+                  AND status IN ('approved', 'borrowed')
+                  AND NOT (end_time <= %s OR start_time >= %s)
+                """,
+                (room_id, data.booking_date, data.start_time, data.end_time),
+            )
+            if cur.fetchone():
+                raise HTTPException(409, "該時段已有核准或借出中的預約")
 
         cur.execute(
             """
             INSERT INTO bookings (room_id, user_id, booking_date, start_time, end_time)
             VALUES (%s, %s, %s, %s, %s) RETURNING id
             """,
-            (room["id"], user["id"], data.booking_date, data.start_time, data.end_time),
+            (room_id, user["id"], data.booking_date, data.start_time, data.end_time),
         )
         booking_id = cur.fetchone()["id"]
         for item in data.items:
@@ -226,10 +234,12 @@ def list_bookings():
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT b.*, r.room_code, u.name AS user_name,
+            SELECT b.*,
+                   COALESCE(r.room_code, '僅借物品') AS room_code,
+                   u.name AS user_name,
                    COALESCE(array_agg(bi.item_name) FILTER (WHERE bi.item_name IS NOT NULL), '{}') AS items
             FROM bookings b
-            JOIN rooms r ON b.room_id = r.id
+            LEFT JOIN rooms r ON b.room_id = r.id
             JOIN users u ON b.user_id = u.id
             LEFT JOIN booking_items bi ON b.id = bi.booking_id
             GROUP BY b.id, r.room_code, u.name
@@ -279,8 +289,8 @@ def review_booking(booking_id: int, data: ReviewIn, request: Request):
         if row["status"] != "pending":
             raise HTTPException(400, "僅可審核待審核（pending）狀態的申請")
 
-        # 若管理員要核准，再次確認該時段沒有被模組三的新排定課程佔用
-        if data.approved:
+        # 若有借教室且管理員要核准，再次確認該時段沒有被模組三的新排定課程佔用
+        if data.approved and row["room_id"] is not None:
             check_course_conflict(row["room_id"], row["booking_date"], row["start_time"], row["end_time"])
 
         cur.execute(

@@ -3,8 +3,8 @@ from pathlib import Path
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -39,47 +39,34 @@ def get_conn():
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     current_user = request.session.get("user")
+    pending = 0
+    if current_user and current_user.get("role") == "admin":
+        try:
+            pending = auth_module.pending_count()
+        except Exception:
+            pending = 0
     return templates.TemplateResponse(
         request=request,
         name="home.html",
-        context={"user": current_user}
+        context={"user": current_user, "pending_count": pending}
     )
 
 
-@app.post("/login")
-def login(
-    request: Request,
-    username: str = Form(...),
-    role: str = Form("user")
-):
-    username = username.strip()
-    if not username:
-        return RedirectResponse(url="/", status_code=303)
+# 註冊、登入、登出、帳號審核：見 app/auth.py（三個模組共用）
+try:
+    from app import auth as auth_module
+except ImportError:
+    import auth as auth_module
 
-    with get_conn() as conn, conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO users (name, role)
-            VALUES (%s, %s)
-            ON CONFLICT (name) DO UPDATE SET role = EXCLUDED.role
-            RETURNING id, name, role
-            """,
-            (username, role),
-        )
-        user_record = cur.fetchone()
-
-    request.session["user"] = {
-        "id": user_record["id"],
-        "name": user_record["name"],
-        "role": user_record["role"],
-    }
-    return RedirectResponse(url="/", status_code=303)
+app.include_router(auth_module.router)
 
 
-@app.post("/logout")
-def logout(request: Request):
-    request.session.clear()
-    return RedirectResponse(url="/", status_code=303)
+@app.on_event("startup")
+def init_auth_module():
+    try:
+        auth_module.ensure_schema()
+    except Exception as e:
+        print(f"[帳號] 資料表初始化失敗：{e}")
 
 
 # ---------------------------------------------------------------------------

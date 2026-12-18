@@ -26,3 +26,4 @@ CREATE TABLE IF NOT EXISTS room_panoramas (
 
 -- 一次性資料調整（20261217_official_plan）由 app/spaces.py 執行：
 --   刪除非管院空間、名稱「國企系」改為「管院」、套用官方樓層導覽圖的教室位置
+-- 一次性資料調整（20261218_remove_5f）：刪除管院 5 樓空間（管5003~5119）

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>登入｜管院空間與教學資源整合系統</title>
+{% include "_auth_style.html" %}
+</head>
+<body>
+<div class="auth-wrap">
+  <div class="auth-card">
+    <a class="back" href="/">← 回首頁</a>
+    <div class="brand">
+      <div class="logo">管</div>
+      <h1>登入</h1>
+      <p>管院空間與教學資源整合系統</p>
+    </div>
+    {% if msg %}<div class="alert ok">{{ msg }}</div>{% endif %}
+    {% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+    <form method="post" action="/login">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label for="username">帳號</label>
+      <input id="username" name="username" value="{{ username }}" placeholder="學號或教職員編號" autocomplete="username" required autofocus>
+      <label for="password">密碼</label>
+      <div class="pw">
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="button" onclick="togglePw(this)">顯示</button>
+      </div>
+      <button class="btn-main" type="submit">登入</button>
+    </form>
+    <div class="foot">還沒有帳號？<a href="/register">立即註冊</a></div>
+    <div class="foot" style="margin-top:8px;font-size:.82rem">不需登入也可以 <a href="/spaces">瀏覽空間資訊</a></div>
+  </div>
+</div>
+</body>
+</html>
