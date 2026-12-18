@@ -288,18 +288,44 @@ TW_TZ = timezone(timedelta(hours=8))
 ACTIVE_STATUSES = ("approved", "borrowed")             # 確定會使用該空間
 VISIBLE_STATUSES = ("pending", "approved", "borrowed", "returned")  # 顯示在借用時段表
 
-LIST_SQL = """
+# 模組三「已排定」的課程在某天是否有上課（單次課程或每週重複課程）
+COURSE_ON_DAY = """
+    c.status = 'assigned' AND c.assigned_room_id = r.id
+    AND (c.course_date = %(today)s
+         OR (c.repeat_weekly AND %(today)s BETWEEN c.course_date AND c.repeat_until
+             AND (%(today)s - c.course_date) %% 7 = 0))
+"""
+
+
+def build_list_sql(with_courses: bool) -> str:
+    """空間列表＋目前狀態。使用中＝模組二已核准／借出中的借用，或模組三已排定的課程正在上課。"""
+    if with_courses:
+        course_cols = f"""
+       cur_c.end_time AS course_until, cur_c.course_name AS course_now,
+       (SELECT count(*) FROM courses c WHERE {COURSE_ON_DAY}) AS today_courses,
+       (SELECT min(c.start_time) FROM courses c WHERE {COURSE_ON_DAY} AND c.start_time > %(now)s) AS next_course,"""
+        course_join = f"""
+LEFT JOIN LATERAL (
+    SELECT c.end_time, c.course_name FROM courses c
+    WHERE {COURSE_ON_DAY} AND c.start_time <= %(now)s AND c.end_time > %(now)s
+    ORDER BY c.end_time DESC LIMIT 1
+) cur_c ON true"""
+    else:
+        course_cols = """
+       NULL::time AS course_until, NULL::text AS course_now, 0 AS today_courses, NULL::time AS next_course,"""
+        course_join = ""
+    return f"""
+SELECT * FROM (
 SELECT r.id, r.room_code, r.name, r.building, r.floor, r.room_type, r.capacity,
        r.equipment, r.description, r.map_x, r.map_y, r.map_w, r.map_h,
        (p.room_id IS NOT NULL) AS has_panorama,
-       cur_b.end_time AS in_use_until,
-       (cur_b.end_time IS NOT NULL) AS in_use,
+       cur_b.end_time AS booking_until,{course_cols}
        (SELECT count(*) FROM bookings b
          WHERE b.room_id = r.id AND b.booking_date = %(today)s
            AND b.status IN ('pending', 'approved', 'borrowed')) AS today_count,
        (SELECT min(b.start_time) FROM bookings b
          WHERE b.room_id = r.id AND b.booking_date = %(today)s
-           AND b.status IN ('approved', 'borrowed') AND b.start_time > %(now)s) AS next_start
+           AND b.status IN ('approved', 'borrowed') AND b.start_time > %(now)s) AS next_booking
 FROM rooms r
 LEFT JOIN room_panoramas p ON p.room_id = r.id
 LEFT JOIN LATERAL (
@@ -307,8 +333,22 @@ LEFT JOIN LATERAL (
     WHERE b.room_id = r.id AND b.booking_date = %(today)s
       AND b.status IN ('approved', 'borrowed')
       AND b.start_time <= %(now)s AND b.end_time > %(now)s
-) cur_b ON true
+) cur_b ON true{course_join}
+) r0
+CROSS JOIN LATERAL (
+    SELECT (r0.booking_until IS NOT NULL OR r0.course_until IS NOT NULL) AS in_use,
+           GREATEST(r0.booking_until, r0.course_until) AS in_use_until,
+           LEAST(r0.next_booking, r0.next_course) AS next_start,
+           CASE WHEN r0.course_until IS NOT NULL THEN 'course'
+                WHEN r0.booking_until IS NOT NULL THEN 'booking' END AS in_use_kind
+) st
 """
+
+
+def courses_ready(cur) -> bool:
+    """模組三的 courses 資料表存在才合併課程資料（避免模組一單獨啟動時出錯）。"""
+    cur.execute("SELECT to_regclass('public.courses') IS NOT NULL AS ok")
+    return cur.fetchone()["ok"]
 
 
 def now_params() -> dict:
@@ -327,20 +367,21 @@ def list_spaces(
 ):
     where, params = [], now_params()
     if building:
-        where.append("r.building = %(building)s"); params["building"] = building
+        where.append("r0.building = %(building)s"); params["building"] = building
     if floor:
-        where.append("r.floor = %(floor)s"); params["floor"] = floor
+        where.append("r0.floor = %(floor)s"); params["floor"] = floor
     if room_type:
-        where.append("r.room_type = %(room_type)s"); params["room_type"] = room_type
+        where.append("r0.room_type = %(room_type)s"); params["room_type"] = room_type
     if min_capacity:
-        where.append("r.capacity >= %(min_capacity)s"); params["min_capacity"] = min_capacity
+        where.append("r0.capacity >= %(min_capacity)s"); params["min_capacity"] = min_capacity
     if q:
-        where.append("(r.room_code ILIKE %(q)s OR r.name ILIKE %(q)s OR r.equipment ILIKE %(q)s OR r.description ILIKE %(q)s)")
+        where.append("(r0.room_code ILIKE %(q)s OR r0.name ILIKE %(q)s OR r0.equipment ILIKE %(q)s OR r0.description ILIKE %(q)s)")
         params["q"] = f"%{q.strip()}%"
     if available_now:
-        where.append("cur_b.end_time IS NULL")
-    sql = LIST_SQL + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY (r.building <> '管理學院'), r.building, r.floor, r.room_code"
+        where.append("NOT st.in_use")
     with get_conn() as conn, conn.cursor() as cur:
+        sql = build_list_sql(courses_ready(cur)) + (" WHERE " + " AND ".join(where) if where else "") \
+            + " ORDER BY (r0.building <> '管理學院'), r0.building, r0.floor, r0.room_code"
         cur.execute(sql, params)
         return cur.fetchall()
 
@@ -371,7 +412,7 @@ def spaces_meta():
 @router.get("/api/spaces/{room_id}")
 def get_space(room_id: int):
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute(LIST_SQL + " WHERE r.id = %(id)s", {**now_params(), "id": room_id})
+        cur.execute(build_list_sql(courses_ready(cur)) + " WHERE r0.id = %(id)s", {**now_params(), "id": room_id})
         row = cur.fetchone()
     if not row:
         raise HTTPException(404, "找不到該空間")
@@ -380,8 +421,8 @@ def get_space(room_id: int):
 
 @router.get("/api/spaces/{room_id}/bookings")
 def space_bookings(room_id: int, request: Request, week_start: Optional[date] = None):
-    """某空間一週內的借用時段（資料來自模組二的 bookings 表）。
-    訪客只看得到時段與狀態；登入者才看得到申請人姓名。"""
+    """某空間一週內的使用狀況：模組二的借用（bookings）＋模組三已排定的課程（courses）。
+    訪客只看得到借用的時段與狀態；登入者才看得到申請人姓名。課程名稱與授課教師為公開資訊。"""
     today = datetime.now(TW_TZ).date()
     start = week_start or (today - timedelta(days=today.weekday()))
     start = start - timedelta(days=start.weekday())   # 一律對齊到週一
@@ -401,10 +442,33 @@ def space_bookings(room_id: int, request: Request, week_start: Optional[date] = 
             (room_id, start, end, VISIBLE_STATUSES),
         )
         rows = cur.fetchall()
+        courses = []
+        if courses_ready(cur):
+            cur.execute(
+                """SELECT c.id, c.course_name, c.course_date, c.repeat_weekly, c.repeat_until,
+                          c.start_time, c.end_time, u.name AS teacher_name
+                   FROM courses c JOIN users u ON u.id = c.teacher_id
+                   WHERE c.status = 'assigned' AND c.assigned_room_id = %s
+                     AND c.course_date <= %s AND COALESCE(c.repeat_until, c.course_date) >= %s""",
+                (room_id, end, start),
+            )
+            for c in cur.fetchall():
+                d = c["course_date"]
+                if c["repeat_weekly"] and d < start:       # 跳到本週第一次上課的日期
+                    d = d + timedelta(days=((start - d).days + 6) // 7 * 7)
+                last = c["repeat_until"] if c["repeat_weekly"] else c["course_date"]
+                while d <= min(end, last):
+                    courses.append({"id": c["id"], "booking_date": d, "start_time": c["start_time"],
+                                    "end_time": c["end_time"], "status": "course",
+                                    "course_name": c["course_name"], "user_name": c["teacher_name"], "items": []})
+                    if not c["repeat_weekly"]:
+                        break
+                    d += timedelta(days=7)
     if not show_name:
         for r in rows:
             r["user_name"] = None
-    return {"week_start": start, "week_end": end, "today": today, "bookings": rows}
+    merged = sorted(rows + courses, key=lambda x: (x["booking_date"], x["start_time"]))
+    return {"week_start": start, "week_end": end, "today": today, "bookings": merged}
 
 
 @router.get("/api/spaces/{room_id}/panorama")

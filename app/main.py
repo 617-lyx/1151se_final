@@ -39,20 +39,14 @@ def get_conn():
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     current_user = request.session.get("user")
-    pending = 0
-    if current_user and current_user.get("role") == "admin":
-        try:
-            pending = auth_module.pending_count()
-        except Exception:
-            pending = 0
     return templates.TemplateResponse(
         request=request,
         name="home.html",
-        context={"user": current_user, "pending_count": pending}
+        context={"user": current_user}
     )
 
 
-# 註冊、登入、登出、帳號審核：見 app/auth.py（三個模組共用）
+# 註冊、登入、登出、帳號管理：見 app/auth.py（三個模組共用）
 try:
     from app import auth as auth_module
 except ImportError:

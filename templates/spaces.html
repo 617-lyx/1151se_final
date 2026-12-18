@@ -82,6 +82,8 @@
   .slot.approved { background: #dbeafe; color: #1e40af; }
   .slot.borrowed { background: #fee2e2; color: #991b1b; }
   .slot.returned { background: #e2e8f0; color: #475569; }
+  .slot.course { background: #ede9fe; color: #5b21b6; border-left: 3px solid #7c3aed; }
+  .tag.course { background: #ede9fe; color: #5b21b6; }
   .slot .who { opacity: .8; }
   .day .none { font-size: .75rem; color: #cbd5e1; text-align: center; margin-top: 18px; }
   .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: .78rem; margin-top: 8px; color: #64748b; }
@@ -169,7 +171,7 @@
     <div class="map-panel">
       <div class="floor-btns" id="floorBtns"></div>
       <svg class="floor" id="floorSvg" viewBox="0 0 1000 600"></svg>
-      <div class="map-note">※ 平面圖取自管理學院官方樓層導覽圖（圖上文字為官方標示），教室位置由管理員於「編輯」中點選平面圖調整。符合篩選條件的空間以藍色標示，紅色＝目前使用中，點選可查看詳細資訊與借用狀況。</div>
+      <div class="map-note">※ 平面圖取自管理學院官方樓層導覽圖（圖上文字為官方標示），教室位置由管理員於「編輯」中點選平面圖調整。符合篩選條件的空間以藍色標示，紅色＝目前上課中或借用中，點選可查看詳細資訊與每週課表、借用狀況。</div>
     </div>
   </div>
 </div>
@@ -193,7 +195,7 @@
     </div>
     <div class="week-box">
       <div class="week-head">
-        <h3>📅 借用狀況</h3>
+        <h3>📅 使用狀況（課程＋借用）</h3>
         <span class="range" id="wRange"></span>
         <button class="btn btn-ghost btn-sm" onclick="shiftWeek(-7)">‹ 上週</button>
         <button class="btn btn-ghost btn-sm" onclick="shiftWeek(0)">本週</button>
@@ -205,7 +207,8 @@
         <span><i style="background:#dbeafe"></i>已核准</span>
         <span><i style="background:#fee2e2"></i>借出中</span>
         <span><i style="background:#e2e8f0"></i>已歸還</span>
-        <span>（資料來自模組二預約借用）</span>
+        <span><i style="background:#ede9fe;border-left:3px solid #7c3aed"></i>課程</span>
+        <span>（借用來自模組二、課程來自模組三排課）</span>
       </div>
     </div>
     <div class="actions" id="dActions"></div>
@@ -264,7 +267,7 @@ let editing = null;        // 正在編輯的 room（新增時為 null）
 let editPos = null;        // { x, y, w, h }
 let detailId = null;       // 目前開啟詳細資訊的 room id
 let weekStart = null;      // 詳細資訊中顯示的週一（YYYY-MM-DD）
-const STATUS_TEXT = { pending: "待審核", approved: "已核准", borrowed: "借出中", returned: "已歸還" };
+const STATUS_TEXT = { pending: "待審核", approved: "已核准", borrowed: "借出中", returned: "已歸還", course: "課程" };
 const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 const hm = t => (t || "").slice(0, 5);
 
@@ -367,13 +370,15 @@ function renderList() {
         <span class="tag">${esc(r.building || "—")} ${esc(floorLabel(r.floor))}</span>
         ${r.capacity ? `<span class="tag">👥 ${r.capacity} 人</span>` : ""}
         ${r.has_panorama ? '<span class="tag pano">360° 實景</span>' : ""}
+        ${r.today_courses ? `<span class="tag course">📚 今日 ${r.today_courses} 堂課</span>` : ""}
         ${r.today_count ? `<span class="tag today">今日 ${r.today_count} 筆預約</span>` : ""}
       </div>
     </div>`).join("");
 }
 
 function statusTag(r) {
-  if (r.in_use) return `<span class="tag busy">🔴 使用中・至 ${hm(r.in_use_until)}</span>`;
+  if (r.in_use && r.in_use_kind === "course") return `<span class="tag busy">🔴 上課中・${esc(r.course_now || "")}・至 ${hm(r.in_use_until)}</span>`;
+  if (r.in_use) return `<span class="tag busy">🔴 借用中・至 ${hm(r.in_use_until)}</span>`;
   if (r.next_start) return `<span class="tag free">🟢 空閒・${hm(r.next_start)} 有借用</span>`;
   return '<span class="tag free">🟢 目前空閒</span>';
 }
@@ -540,11 +545,16 @@ async function loadWeek() {
       days.push(`
         <div class="day ${key === data.today ? "is-today" : ""}">
           <div class="day-title">週${WEEKDAYS[i]} ${d.getMonth() + 1}/${d.getDate()}</div>
-          ${list.length ? list.map(b => `
+          ${list.length ? list.map(b =>
+            b.status === "course" ? `
+            <div class="slot course" title="${esc(b.course_name)}（${esc(b.user_name || "")}）">
+              <b>${hm(b.start_time)}–${hm(b.end_time)}</b><br>📚 ${esc(b.course_name)}
+              ${b.user_name ? `<span class="who">・${esc(b.user_name)}</span>` : ""}
+            </div>` : `
             <div class="slot ${b.status}" title="${esc((b.items || []).join("、"))}">
               <b>${hm(b.start_time)}–${hm(b.end_time)}</b><br>${STATUS_TEXT[b.status] || b.status}
               ${b.user_name ? `<span class="who">・${esc(b.user_name)}</span>` : ""}
-            </div>`).join("") : '<div class="none">無借用</div>'}
+            </div>`).join("") : '<div class="none">無課程／借用</div>'}
         </div>`);
     }
     $("wGrid").innerHTML = days.join("");
