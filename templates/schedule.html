@@ -422,7 +422,9 @@
       {% if user.role in ('teacher', 'admin') %}
         <button class="tab-btn" data-tab="courses">{% if user.role == 'admin' %}全部課程{% else %}我的課程{% endif %}</button>
       {% endif %}
-      <button class="tab-btn" data-tab="calendar">週課表</button>
+      {% if user.role in ('teacher', 'admin') %}
+        <button class="tab-btn" data-tab="calendar">週課表</button>
+      {% endif %}
       {% if user.role == 'admin' %}
         <button class="tab-btn" data-tab="conflicts">衝突清單 <span id="conflictCount" class="tab-count"></span></button>
       {% endif %}
@@ -530,7 +532,8 @@
     </div>
     {% endif %}
 
-    <!-- ================= 週課表 ================= -->
+    {% if user.role in ('teacher', 'admin') %}
+    <!-- ================= 週課表（教師、管理員；學生改看「我的課表」） ================= -->
     <div class="tab-panel" id="panel-calendar">
       <section class="card">
         <div class="cal-toolbar">
@@ -558,6 +561,7 @@
         <div id="calendar"></div>
       </section>
     </div>
+    {% endif %}
 
     <!-- 課程詳細資訊 -->
     <dialog id="eventDialog">
@@ -1793,10 +1797,11 @@
       try {
         [ROOMS, TEACHERS] = await Promise.all([api("/api/schedule/rooms"), api("/api/schedule/teachers")]);
       } catch (err) {
-        $("calError").textContent = err.message;
+        if ($("calError")) $("calError").textContent = err.message;
         if ($("formError")) $("formError").textContent = err.message;
+        if ($("enrollError")) $("enrollError").textContent = err.message;
       }
-      setupCalendarControls();
+      if (!IS_STUDENT) setupCalendarControls();
       if (CAN_EDIT) setupCourseForm();
       if (IS_ADMIN) setupConflicts();
       if (IS_STUDENT) { setupEnroll(); setupMyCalendar(); }
