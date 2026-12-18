@@ -1,0 +1,50 @@
+{# 全站共用導覽列。需要 context 中的 request 與 user #}
+{% set path = request.url.path if request else '' %}
+<nav class="app-nav" aria-label="主要導覽">
+  <div class="inner">
+    <a class="brand" href="/" aria-label="回首頁">
+      <span class="logo">管</span>
+      <span><b>管院空間整合系統</b><small>NCNU College of Management</small></span>
+    </a>
+    <button class="nav-toggle" type="button" aria-label="開啟選單" aria-expanded="false"><span></span><span></span><span></span></button>
+    <div class="links">
+      <a href="/" class="{{ 'active' if path == '/' else '' }}">首頁</a>
+      <a href="/spaces" class="{{ 'active' if path.startswith('/spaces') else '' }}">空間查詢</a>
+      <a href="/booking" class="{{ 'active' if path.startswith('/booking') else '' }}">預約借用</a>
+      <a href="/schedule" class="{{ 'active' if path.startswith('/schedule') else '' }}">志願排課</a>
+      {% if user and user.role == 'admin' %}
+      <a href="/admin/users" class="{{ 'active' if path.startswith('/admin') else '' }}">帳號審核<span class="dot" data-pending-badge hidden></span></a>
+      {% endif %}
+    </div>
+    <div class="right">
+      {% if user %}
+      <details class="user-menu">
+        <summary>
+          <span class="avatar" aria-hidden="true">{{ (user.name or '?')[:1] }}</span>
+          <span class="who"><b>{{ user.name }}</b><span>{% if user.role == 'admin' %}空間管理員{% elif user.role == 'teacher' %}教師{% else %}學生 / 一般使用者{% endif %}</span></span>
+          <span class="caret">▼</span>
+        </summary>
+        <div class="menu">
+          <a href="/account">我的帳號（{{ user.username }}）</a>
+          <a href="/booking">我的借用</a>
+          {% if user.role == 'admin' %}<a href="/admin/users">帳號審核</a>{% endif %}
+          <hr>
+          <form method="post" action="/logout" style="margin:0"><button type="submit" class="danger">登出</button></form>
+        </div>
+      </details>
+      {% else %}
+      <a class="btn-nav" href="/login{% if path and path != '/' and path != '/login' %}?next={{ path | urlencode }}{% endif %}">登入</a>
+      <a class="btn-nav primary" href="/register">註冊</a>
+      {% endif %}
+    </div>
+  </div>
+</nav>
+{% if user and user.role == 'admin' %}
+<script>
+  // 管理員：導覽列顯示待審核帳號數
+  fetch("/api/admin/pending-count").then(r => r.ok ? r.json() : null).then(d => {
+    if (!d || !d.count) return;
+    document.querySelectorAll("[data-pending-badge]").forEach(el => { el.textContent = d.count; el.hidden = false; });
+  }).catch(() => {});
+</script>
+{% endif %}

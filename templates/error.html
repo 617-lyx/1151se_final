@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ title }}｜管院空間整合系統</title>
+{% include "_head.html" %}
+</head>
+<body class="app">
+{% include "_nav.html" %}
+<main class="app-main">
+  <div class="error-page">
+    <div class="code">{{ code }}</div>
+    <h1>{{ title }}</h1>
+    <p>{{ message }}</p>
+    <div class="acts">
+      <a class="ui-btn primary" href="/">回首頁</a>
+      {% if code == 403 and not user %}<a class="ui-btn ghost" href="/login?next={{ request.url.path | urlencode }}">登入</a>{% endif %}
+      <a class="ui-btn ghost" href="javascript:history.back()">回上一頁</a>
+    </div>
+  </div>
+</main>
+{% include "_footer.html" %}
+</body>
+</html>

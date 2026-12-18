@@ -3,42 +3,44 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>帳號審核與管理｜管院空間與教學資源整合系統</title>
+{% include "_head.html" %}
 {% include "_auth_style.html" %}
 <style>
   .page { max-width: 1100px; margin: 0 auto; padding: 28px 20px 60px; }
   .top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-  .top h1 { margin: 0; font-size: 1.4rem; color: #1e293b; }
+  .top h1 { margin: 0; font-size: 1.4rem; color: #26302b; }
   .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 14px; align-items: center; }
-  .tab { padding: 8px 16px; border-radius: 999px; background: #fff; border: 1px solid #e2e8f0; color: #475569; text-decoration: none; font-weight: bold; font-size: .9rem; }
-  .tab.active { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
-  .tab .n { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 4px; border-radius: 999px; background: #e2e8f0; color: #334155; font-size: .78rem; text-align: center; }
+  .tab { padding: 8px 16px; border-radius: 2px; background: #fff; border: 1px solid #ddd6c6; color: #4f4b43; text-decoration: none; font-weight: bold; font-size: .9rem; }
+  .tab.active { background: #1f3f36; color: #fff; border-color: #1f3f36; }
+  .tab .n { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 4px; border-radius: 2px; background: #ddd6c6; color: #3a3832; font-size: .78rem; text-align: center; }
   .tab.active .n { background: rgba(255,255,255,.25); color: #fff; }
-  .tab.warn .n { background: #ef4444; color: #fff; }
+  .tab.warn .n { background: #c0392b; color: #fff; }
   form.search { margin-left: auto; display: flex; gap: 6px; }
   form.search input { width: 220px; padding: 8px 10px; font-size: .9rem; }
-  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(15,23,42,.06); font-size: .9rem; }
-  th { text-align: left; background: #f8fafc; color: #64748b; font-weight: bold; padding: 11px 12px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
-  td { padding: 11px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 3px; overflow: hidden; box-shadow: 0 2px 10px rgba(30,30,30,.06); font-size: .9rem; }
+  th { text-align: left; background: #fbfaf5; color: #736e62; font-weight: bold; padding: 11px 12px; border-bottom: 1px solid #ddd6c6; white-space: nowrap; }
+  td { padding: 11px 12px; border-bottom: 1px solid #efebe0; vertical-align: top; }
   tr:last-child td { border-bottom: none; }
-  .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: .78rem; font-weight: bold; white-space: nowrap; }
-  .s-pending { background: #fef9c3; color: #854d0e; } .s-approved { background: #dcfce7; color: #15803d; }
-  .s-rejected { background: #fee2e2; color: #b91c1c; } .s-disabled { background: #e2e8f0; color: #475569; }
-  .note { color: #64748b; font-size: .82rem; margin-top: 4px; }
+  .badge { display: inline-block; padding: 3px 9px; border-radius: 2px; font-size: .78rem; font-weight: bold; white-space: nowrap; }
+  .s-pending { background: #f7f2d8; color: #6e4f14; } .s-approved { background: #e8f1ea; color: #356b43; }
+  .s-rejected { background: #f7e6e4; color: #9b2219; } .s-disabled { background: #ddd6c6; color: #4f4b43; }
+  .note { color: #736e62; font-size: .82rem; margin-top: 4px; }
   .acts { display: flex; flex-direction: column; gap: 6px; min-width: 250px; }
   .acts form { display: flex; gap: 6px; margin: 0; align-items: center; }
   .acts input, .acts select { padding: 6px 8px; font-size: .85rem; }
-  .b { padding: 6px 12px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-family: inherit; font-size: .84rem; white-space: nowrap; }
-  .b-ok { background: #16a34a; color: #fff; } .b-no { background: #ef4444; color: #fff; }
-  .b-gray { background: #e2e8f0; color: #334155; }
-  .empty { text-align: center; color: #94a3b8; padding: 40px 0; }
-  .muted { color: #94a3b8; font-size: .8rem; }
+  .b { padding: 6px 12px; border: none; border-radius: 3px; font-weight: bold; cursor: pointer; font-family: inherit; font-size: .84rem; white-space: nowrap; }
+  .b-ok { background: #3f7d4e; color: #fff; } .b-no { background: #c0392b; color: #fff; }
+  .b-gray { background: #ddd6c6; color: #3a3832; }
+  .empty { text-align: center; color: #9c968a; padding: 40px 0; }
+  .muted { color: #9c968a; font-size: .8rem; }
 </style>
 </head>
-<body>
+<body class="app">
+{% include "_nav.html" %}
+<main class="app-main">
 <div class="page">
-  <a class="back" href="/">← 回首頁</a>
   <div class="top">
-    <h1>👥 帳號審核與管理</h1>
+    <h1>帳號審核與管理</h1>
     <span class="muted">目前登入：{{ user.name }}（{{ user.username }}）</span>
   </div>
   {% if msg %}<div class="alert ok" style="margin-top:14px">{{ msg }}</div>{% endif %}
@@ -58,7 +60,7 @@
     <tr><th>帳號</th><th>姓名 / Email</th><th>身分</th><th>狀態</th><th>申請時間</th><th>操作</th></tr>
     {% for r in rows %}
     <tr>
-      <td><b>{{ r.username }}</b>{% if not r.has_password %}<div class="note">⚠️ 尚未設定密碼</div>{% endif %}</td>
+      <td><b>{{ r.username }}</b>{% if not r.has_password %}<div class="note">尚未設定密碼</div>{% endif %}</td>
       <td>{{ r.name }}{% if r.email %}<div class="note">{{ r.email }}</div>{% endif %}</td>
       <td>
         <form method="post" action="/admin/users/{{ r.id }}/role" style="margin:0">
@@ -83,9 +85,9 @@
             {% if r.status == 'pending' %}<button class="b b-no" name="action" value="reject">退件</button>{% endif %}
           </form>
           {% elif r.status == 'approved' %}
-          <form method="post" action="/admin/users/{{ r.id }}/review">
+          <form method="post" action="/admin/users/{{ r.id }}/review" data-confirm="確定要停用「{{ r.username }}」？停用後將無法登入，之後可以重新啟用。" data-title="停用帳號" data-ok="停用" data-danger>
             <input type="hidden" name="back" value="{{ status }}">
-            <button class="b b-gray" name="action" value="disable" onclick="return confirm('確定要停用 {{ r.username }}？停用後將無法登入。')">停用帳號</button>
+            <button class="b b-gray" name="action" value="disable">停用帳號</button>
           </form>
           {% elif r.status == 'disabled' %}
           <form method="post" action="/admin/users/{{ r.id }}/review">
@@ -94,9 +96,9 @@
           </form>
           {% endif %}
           <div style="display:flex;gap:6px">
-          <form method="post" action="/admin/users/{{ r.id }}/reset-password">
+          <form method="post" action="/admin/users/{{ r.id }}/reset-password" data-confirm="確定要重設「{{ r.username }}」的密碼？系統會產生一組臨時密碼，請轉交給對方。" data-title="重設密碼" data-ok="重設">
             <input type="hidden" name="back" value="{{ status }}">
-            <button class="b b-gray" onclick="return confirm('確定要重設 {{ r.username }} 的密碼？')">重設密碼</button>
+            <button class="b b-gray">重設密碼</button>
           </form>
           {% if r.id != user.id %}
           <form method="post" action="/admin/users/{{ r.id }}/delete" class="del-form"
@@ -115,20 +117,22 @@
     {% endfor %}
   </table>
   {% else %}
-    <div class="empty">{% if status == 'pending' %}目前沒有待審核的帳號 🎉{% else %}沒有符合的帳號{% endif %}</div>
+    <div class="empty">{% if status == 'pending' %}目前沒有待審核的帳號 {% else %}沒有符合的帳號{% endif %}</div>
   {% endif %}
 </div>
 <script>
   // 刪除前確認，並告知會一起刪除的借用紀錄與課程
-  document.querySelectorAll(".del-form").forEach(f => f.addEventListener("submit", e => {
+  document.querySelectorAll(".del-form").forEach(f => {
     const { username, bookings, courses } = f.dataset;
     let msg = `確定要刪除帳號「${username}」？此動作無法復原。`;
     const extra = [];
     if (+bookings) extra.push(`${bookings} 筆借用紀錄`);
     if (+courses) extra.push(`${courses} 門課程（含志願與選課名單）`);
     if (extra.length) msg += `\n\n將一併刪除：${extra.join("、")}`;
-    if (!confirm(msg)) e.preventDefault();
-  }));
+    f.dataset.confirm = msg; f.dataset.title = "刪除帳號"; f.dataset.ok = "刪除"; f.setAttribute("data-danger", "");
+  });
 </script>
+</main>
+{% include "_footer.html" %}
 </body>
 </html>

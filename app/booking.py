@@ -1,15 +1,22 @@
 """
-模組二：空間與物品預約借用模組
+模組二：空間與物品預約借用
 
 功能
-- 需登入後才能申請空間時段與教學器材借用（自動檢查與其他預約、以及模組三已排定課程的時段重疊）
-- 查詢空間清單與本週借用狀況（若未登入僅顯示提示頁面）
+- 登入後可申請空間時段與教學器材借用（自動檢查與已核准借用、以及模組三已排定課程的時段重疊）
+- 查詢某教室某一天的可借用狀況（申請前即時提示是否會衝突）
 - 申請人本人或管理員可取消尚在待審核／已核准狀態的預約
-- 管理員（session 中 role == 'admin'）可執行審核（核准/退件）與器材領還（借出/歸還）
+- 管理員（session 中 role == 'admin'）可審核（核准／退件）與器材領還（借出／歸還）
+- 核准一筆借用時，同一教室、時間重疊、仍在待審核的其他申請會自動退件並註明原因
+
+規則
+- 借用日期不能早於今天，最遠可預約 180 天後；時段限 08:00–22:00，且結束時間要晚於開始時間
+- 一般使用者只看得到自己的借用紀錄；管理員看得到全部
+- 「檢查 → 寫入」以 PostgreSQL advisory lock 包住，同一教室的申請／核准會依序處理，避免同時送出造成重複預約
 """
 import os
+from contextlib import contextmanager
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from datetime import date, time, timedelta
 from typing import List, Optional
 
 import psycopg2
@@ -17,7 +24,7 @@ from psycopg2.extras import RealDictCursor
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # 匯入模組三的課程衝突檢查函式（支援不同啟動目錄）
 try:
@@ -34,9 +41,27 @@ BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = BASE_DIR / "templates" if (BASE_DIR / "templates").exists() else BASE_DIR.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 
+TW_TZ = timezone(timedelta(hours=8))
+OPEN_TIME, CLOSE_TIME = time(8, 0), time(22, 0)
+MAX_DAYS_AHEAD = 180
+ITEM_CHOICES = ("鑰匙", "投影筆", "筆電")
+ACTIVE = ("approved", "borrowed")            # 確定會使用該空間的狀態
+BOOKING_LOCK_KEY = 20001                     # advisory lock：(BOOKING_LOCK_KEY, room_id)
 
+
+@contextmanager
 def get_conn():
-    return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+    """區塊正常結束就 commit、發生例外就 rollback，最後一定關閉連線。"""
+    conn = psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def today_tw() -> date:
+    return datetime.now(TW_TZ).date()
 
 
 def require_login(request: Request):
@@ -53,23 +78,46 @@ def require_admin(request: Request):
     return user
 
 
-def check_course_conflict(room_id: int, booking_date: date, start_time: time, end_time: time):
-    """檢查該教室與時段是否與模組三『已排定』的課程（含每週重複）重疊。"""
-    if not find_course_conflicts:
+def courses_ready(cur) -> bool:
+    cur.execute("SELECT to_regclass('public.courses') IS NOT NULL AS ok")
+    return cur.fetchone()["ok"]
+
+
+def check_course_conflict(cur, room_id: int, booking_date: date, start_time: time, end_time: time):
+    """檢查該教室與時段是否與模組三「已排定」的課程（含每週重複）重疊。
+    只有模組三的資料表還沒建立時才略過；其他查詢錯誤一律擋下，不會默默放行。"""
+    if not find_course_conflicts or not courses_ready(cur):
         return
-    try:
-        conflicts = find_course_conflicts(room_id, booking_date, start_time, end_time)
-    except Exception:
-        # 若 courses 資料表尚未建立則略過，避免影響模組二單獨啟動
-        return
+    conflicts = find_course_conflicts(room_id, booking_date, start_time, end_time)
     if conflicts:
         c = conflicts[0]
-        s_str = c["start_time"].strftime("%H:%M")
-        e_str = c["end_time"].strftime("%H:%M")
         raise HTTPException(
             status_code=409,
-            detail=f"該時段已排定課程「{c['course_name']}」（{c['teacher_name']}，{s_str}-{e_str}），無法借用"
+            detail=f"該時段已排定課程「{c['course_name']}」（{c['teacher_name']}，"
+                   f"{c['start_time'].strftime('%H:%M')}–{c['end_time'].strftime('%H:%M')}），無法借用",
         )
+
+
+def find_active_overlap(cur, room_id: int, booking_date: date, start_time: time, end_time: time,
+                        exclude_id: Optional[int] = None):
+    cur.execute(
+        """SELECT b.id, b.start_time, b.end_time, u.name AS user_name
+           FROM bookings b JOIN users u ON u.id = b.user_id
+           WHERE b.room_id = %s AND b.booking_date = %s AND b.status IN ('approved', 'borrowed')
+             AND b.id <> %s AND NOT (b.end_time <= %s OR b.start_time >= %s)
+           ORDER BY b.start_time LIMIT 1""",
+        (room_id, booking_date, exclude_id or 0, start_time, end_time),
+    )
+    return cur.fetchone()
+
+
+def lock_room(cur, room_id: Optional[int]):
+    if room_id is not None:
+        cur.execute("SELECT pg_advisory_xact_lock(%s, %s)", (BOOKING_LOCK_KEY, room_id))
+
+
+def hm(t: time) -> str:
+    return t.strftime("%H:%M")
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +125,7 @@ def check_course_conflict(room_id: int, booking_date: date, start_time: time, en
 # ---------------------------------------------------------------------------
 class BookingIn(BaseModel):
     room_code: Optional[str] = None
-    user_id: Optional[int] = None
+    user_id: Optional[int] = None          # 舊版前端會送，後端一律以登入者為準
     booking_date: date
     start_time: time
     end_time: time
@@ -86,7 +134,7 @@ class BookingIn(BaseModel):
 
 class ReviewIn(BaseModel):
     approved: bool
-    comment: str = ""
+    comment: str = Field("", max_length=300)
 
 
 # ---------------------------------------------------------------------------
@@ -94,98 +142,137 @@ class ReviewIn(BaseModel):
 # ---------------------------------------------------------------------------
 @router.get("/booking", response_class=HTMLResponse)
 def booking_page(request: Request):
-    current_user = request.session.get("user")
     return templates.TemplateResponse(
         request=request,
         name="booking.html",
-        context={"user": current_user}
+        context={"user": request.session.get("user"), "items": ITEM_CHOICES,
+                 "today": today_tw().isoformat(),
+                 "max_date": (today_tw() + timedelta(days=MAX_DAYS_AHEAD)).isoformat()},
     )
 
 
 # ---------------------------------------------------------------------------
-# 查詢與預約 API
+# 查詢 API
 # ---------------------------------------------------------------------------
 @router.get("/api/rooms")
 def get_rooms():
+    """空間清單（公開資訊，模組一也會顯示）。"""
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT * FROM rooms ORDER BY room_code")
+        cur.execute("SELECT id, room_code, name FROM rooms ORDER BY room_code")
         return cur.fetchall()
 
 
+def expand_courses(cur, room_code: str, start: date, end: date) -> list:
+    """某教室在 start～end 之間「已排定」的課程，每週重複的課會展開成每一次上課。"""
+    if not courses_ready(cur):
+        return []
+    cur.execute(
+        """SELECT c.course_name, c.course_date, c.repeat_weekly, c.repeat_until,
+                  c.start_time, c.end_time, u.name AS teacher_name
+           FROM courses c
+           JOIN rooms r ON c.assigned_room_id = r.id
+           JOIN users u ON c.teacher_id = u.id
+           WHERE r.room_code = %s AND c.status = 'assigned'
+             AND c.course_date <= %s AND COALESCE(c.repeat_until, c.course_date) >= %s""",
+        (room_code, end, start),
+    )
+    out = []
+    for c in cur.fetchall():
+        d = c["course_date"]
+        last = c["repeat_until"] if c["repeat_weekly"] and c["repeat_until"] else c["course_date"]
+        if d < start and c["repeat_weekly"]:
+            d += timedelta(days=7 * -(-(start - d).days // 7))
+        while d <= last and d <= end:
+            if d >= start:
+                out.append({
+                    "booking_date": d, "start_time": c["start_time"], "end_time": c["end_time"],
+                    "user_name": c["teacher_name"], "status": "course", "source": "course", "title": c["course_name"],
+                })
+            if not c["repeat_weekly"]:
+                break
+            d += timedelta(days=7)
+    return out
+
+
 @router.get("/api/week")
-def get_week(room_code: str, week_start: Optional[date] = None):
-    start = week_start or (date.today() - timedelta(days=date.today().weekday()))
+def get_week(room_code: str, request: Request, week_start: Optional[date] = None):
+    """某教室一週的借用與課程。非管理員只看得到自己的申請人姓名，其他人顯示「已有人預約」。"""
+    user = require_login(request)
+    today = today_tw()
+    start = week_start or (today - timedelta(days=today.weekday()))
+    start -= timedelta(days=start.weekday())
     end = start + timedelta(days=6)
     with get_conn() as conn, conn.cursor() as cur:
-        # 1. 取得該教室在本週的借用紀錄（模組二）
         cur.execute(
-            """
-            SELECT b.booking_date, b.start_time, b.end_time,
-                   u.name AS user_name, b.status,
-                   'booking' AS source, NULL::TEXT AS title
-            FROM bookings b
-            JOIN rooms r ON b.room_id = r.id
-            JOIN users u ON b.user_id = u.id
-            WHERE r.room_code = %s
-              AND b.booking_date BETWEEN %s AND %s
-              AND b.status NOT IN ('rejected', 'cancelled')
-            ORDER BY b.booking_date, b.start_time
-            """,
+            """SELECT b.id, b.user_id, b.booking_date, b.start_time, b.end_time,
+                      u.name AS user_name, b.status, 'booking' AS source, NULL::TEXT AS title
+               FROM bookings b
+               JOIN rooms r ON b.room_id = r.id
+               JOIN users u ON b.user_id = u.id
+               WHERE r.room_code = %s AND b.booking_date BETWEEN %s AND %s
+                 AND b.status NOT IN ('rejected', 'cancelled')
+               ORDER BY b.booking_date, b.start_time""",
             (room_code, start, end),
         )
         items = list(cur.fetchall())
-
-        # 2. 取得該教室在本週「已排定」的課程（模組三，含每週重複）
-        try:
-            cur.execute(
-                """
-                SELECT c.course_name, c.course_date, c.repeat_until,
-                       c.start_time, c.end_time, u.name AS teacher_name
-                FROM courses c
-                JOIN rooms r ON c.assigned_room_id = r.id
-                JOIN users u ON c.teacher_id = u.id
-                WHERE r.room_code = %s
-                  AND c.status = 'assigned'
-                  AND c.course_date <= %s
-                  AND COALESCE(c.repeat_until, c.course_date) >= %s
-                """,
-                (room_code, end, start),
-            )
-            for c in cur.fetchall():
-                d = c["course_date"]
-                last = c["repeat_until"] or c["course_date"]
-                # 跳到本週（start）當天或之後的第一次上課日
-                if d < start:
-                    d += timedelta(days=7 * -(-(start - d).days // 7))
-                while d <= last and d <= end:
-                    items.append({
-                        "booking_date": d,
-                        "start_time": c["start_time"],
-                        "end_time": c["end_time"],
-                        "user_name": c["teacher_name"],
-                        "status": "course",
-                        "source": "course",
-                        "title": c["course_name"],
-                    })
-                    d += timedelta(days=7)
-        except Exception:
-            # 若 courses 資料表尚未建立則略過，不影響原本的借用查詢
-            pass
-
-        # 3. 合併後依「日期、開始時間」排序
-        items.sort(key=lambda x: (x["booking_date"], x["start_time"]))
-        return items
+        items += expand_courses(cur, room_code, start, end)
+    if user.get("role") != "admin":
+        for it in items:
+            if it["source"] == "booking" and it.get("user_id") != user["id"]:
+                it["user_name"] = "其他使用者"
+    items.sort(key=lambda x: (x["booking_date"], x["start_time"]))
+    return {"week_start": start, "week_end": end, "today": today, "items": items}
 
 
+@router.get("/api/availability")
+def availability(room_code: str, booking_date: date, request: Request):
+    """申請前即時檢查：某教室某一天已被佔用的時段（已核准／借出中借用、已排定課程）與待審核申請。"""
+    user = require_login(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT b.id, b.user_id, b.start_time, b.end_time, b.status
+               FROM bookings b JOIN rooms r ON r.id = b.room_id
+               WHERE r.room_code = %s AND b.booking_date = %s
+                 AND b.status IN ('pending', 'approved', 'borrowed')
+               ORDER BY b.start_time""",
+            (room_code, booking_date),
+        )
+        rows = cur.fetchall()
+        courses = expand_courses(cur, room_code, booking_date, booking_date)
+    busy = [{"start": hm(r["start_time"]), "end": hm(r["end_time"]), "kind": "booking",
+             "mine": r["user_id"] == user["id"]} for r in rows if r["status"] in ACTIVE]
+    busy += [{"start": hm(c["start_time"]), "end": hm(c["end_time"]), "kind": "course", "title": c["title"]}
+             for c in courses]
+    pending = [{"start": hm(r["start_time"]), "end": hm(r["end_time"]), "mine": r["user_id"] == user["id"]}
+               for r in rows if r["status"] == "pending"]
+    return {"busy": sorted(busy, key=lambda x: x["start"]), "pending": pending,
+            "open": hm(OPEN_TIME), "close": hm(CLOSE_TIME)}
+
+
+# ---------------------------------------------------------------------------
+# 申請、取消
+# ---------------------------------------------------------------------------
 @router.post("/api/bookings")
 def create_booking(data: BookingIn, request: Request):
     user = require_login(request)
+    today = today_tw()
+    if data.booking_date < today:
+        raise HTTPException(400, "不能預約過去的日期")
+    if data.booking_date > today + timedelta(days=MAX_DAYS_AHEAD):
+        raise HTTPException(400, f"最遠只能預約 {MAX_DAYS_AHEAD} 天內的日期")
     if data.end_time <= data.start_time:
         raise HTTPException(400, "結束時間要晚於開始時間")
+    if data.start_time < OPEN_TIME or data.end_time > CLOSE_TIME:
+        raise HTTPException(400, f"可借用時段為 {hm(OPEN_TIME)}–{hm(CLOSE_TIME)}")
+    if data.booking_date == today and data.start_time < datetime.now(TW_TZ).time():
+        raise HTTPException(400, "開始時間已經過了，請選擇之後的時段")
+    items = list(dict.fromkeys(i.strip() for i in data.items if i and i.strip()))
+    bad = [i for i in items if i not in ITEM_CHOICES]
+    if bad:
+        raise HTTPException(400, f"不支援的借用物品：{'、'.join(bad)}")
 
-    # 判斷是否為單獨借工具
-    is_item_only = not data.room_code or data.room_code == ""
-    if is_item_only and not data.items:
+    is_item_only = not data.room_code
+    if is_item_only and not items:
         raise HTTPException(400, "僅借用物品時，請至少勾選一項器材")
 
     with get_conn() as conn, conn.cursor() as cur:
@@ -194,99 +281,67 @@ def create_booking(data: BookingIn, request: Request):
             cur.execute("SELECT id FROM rooms WHERE room_code = %s", (data.room_code,))
             room = cur.fetchone()
             if not room:
-                raise HTTPException(404, "找不到教室")
+                raise HTTPException(404, "找不到這間教室，可能已被管理員刪除，請重新整理頁面")
             room_id = room["id"]
-
-            # 有借教室才需要檢查與排課／其他預約的時段重疊
-            check_course_conflict(room_id, data.booking_date, data.start_time, data.end_time)
-
-            cur.execute(
-                """
-                SELECT id FROM bookings
-                WHERE room_id = %s
-                  AND booking_date = %s
-                  AND status IN ('approved', 'borrowed')
-                  AND NOT (end_time <= %s OR start_time >= %s)
-                """,
-                (room_id, data.booking_date, data.start_time, data.end_time),
-            )
-            if cur.fetchone():
-                raise HTTPException(409, "該時段已有核准或借出中的預約")
+            lock_room(cur, room_id)
+            check_course_conflict(cur, room_id, data.booking_date, data.start_time, data.end_time)
+            hit = find_active_overlap(cur, room_id, data.booking_date, data.start_time, data.end_time)
+            if hit:
+                raise HTTPException(409, f"{hm(hit['start_time'])}–{hm(hit['end_time'])} 已有核准的借用，請改選其他時段")
 
         cur.execute(
-            """
-            INSERT INTO bookings (room_id, user_id, booking_date, start_time, end_time)
-            VALUES (%s, %s, %s, %s, %s) RETURNING id
-            """,
+            """INSERT INTO bookings (room_id, user_id, booking_date, start_time, end_time)
+               VALUES (%s, %s, %s, %s, %s) RETURNING id""",
             (room_id, user["id"], data.booking_date, data.start_time, data.end_time),
         )
         booking_id = cur.fetchone()["id"]
-        for item in data.items:
-            cur.execute(
-                "INSERT INTO booking_items (booking_id, item_name) VALUES (%s, %s)",
-                (booking_id, item),
-            )
+        for item in items:
+            cur.execute("INSERT INTO booking_items (booking_id, item_name) VALUES (%s, %s)", (booking_id, item))
         return {"id": booking_id, "status": "pending"}
 
 
 @router.get("/api/bookings")
-def list_bookings():
+def list_bookings(request: Request):
+    """借用紀錄：一般使用者只看得到自己的；管理員看全部，並附上已排定課程供對照。"""
+    user = require_login(request)
+    admin = user.get("role") == "admin"
     with get_conn() as conn, conn.cursor() as cur:
-        # 1. 取得所有借用紀錄
         cur.execute(
-            """
-            SELECT b.*,
-                   COALESCE(r.room_code, '僅借物品') AS room_code,
-                   u.name AS user_name,
-                   COALESCE(array_agg(bi.item_name) FILTER (WHERE bi.item_name IS NOT NULL), '{}') AS items,
-                   'booking' AS source,
-                   NULL::TEXT AS title
-            FROM bookings b
-            LEFT JOIN rooms r ON b.room_id = r.id
-            JOIN users u ON b.user_id = u.id
-            LEFT JOIN booking_items bi ON b.id = bi.booking_id
-            GROUP BY b.id, r.room_code, u.name
-            ORDER BY b.id DESC
-            """
+            f"""SELECT b.*, COALESCE(r.room_code, '僅借物品') AS room_code, u.name AS user_name,
+                       COALESCE(array_agg(bi.item_name) FILTER (WHERE bi.item_name IS NOT NULL), '{{}}') AS items,
+                       'booking' AS source, NULL::TEXT AS title
+                FROM bookings b
+                LEFT JOIN rooms r ON b.room_id = r.id
+                JOIN users u ON b.user_id = u.id
+                LEFT JOIN booking_items bi ON b.id = bi.booking_id
+                {"" if admin else "WHERE b.user_id = %(uid)s"}
+                GROUP BY b.id, r.room_code, u.name
+                ORDER BY b.booking_date DESC, b.start_time DESC, b.id DESC""",
+            {"uid": user["id"]},
         )
         bookings = list(cur.fetchall())
 
-        # 2. 取得模組三所有「已排定」的課程，合併進紀錄表
         courses = []
-        try:
+        if admin and courses_ready(cur):
             cur.execute(
-                """
-                SELECT c.id, c.course_name, c.course_date, c.repeat_until,
-                       c.start_time, c.end_time, r.room_code, u.name AS teacher_name
-                FROM courses c
-                JOIN rooms r ON c.assigned_room_id = r.id
-                JOIN users u ON c.teacher_id = u.id
-                WHERE c.status = 'assigned'
-                ORDER BY c.course_date DESC, c.start_time ASC
-                """
+                """SELECT c.id, c.course_name, c.course_date, c.repeat_until,
+                          c.start_time, c.end_time, r.room_code, u.name AS teacher_name
+                   FROM courses c
+                   JOIN rooms r ON c.assigned_room_id = r.id
+                   JOIN users u ON c.teacher_id = u.id
+                   WHERE c.status = 'assigned'
+                   ORDER BY c.course_date DESC, c.start_time ASC"""
             )
             for c in cur.fetchall():
                 date_str = str(c["course_date"])
                 if c["repeat_until"] and c["repeat_until"] != c["course_date"]:
                     date_str = f"{c['course_date']} ～ {c['repeat_until']} (每週)"
                 courses.append({
-                    "id": f"C-{c['id']}",
-                    "room_code": c["room_code"],
-                    "user_id": None,
-                    "user_name": c["teacher_name"],
-                    "booking_date": date_str,
-                    "start_time": c["start_time"],
-                    "end_time": c["end_time"],
-                    "items": [],
-                    "status": "course",
-                    "source": "course",
-                    "title": c["course_name"],
-                    "review_comment": None,
+                    "id": f"C-{c['id']}", "room_code": c["room_code"], "user_id": None,
+                    "user_name": c["teacher_name"], "booking_date": date_str,
+                    "start_time": c["start_time"], "end_time": c["end_time"], "items": [],
+                    "status": "course", "source": "course", "title": c["course_name"], "review_comment": None,
                 })
-        except Exception:
-            # 若 courses 資料表尚未建立則略過
-            pass
-
         return bookings + courses
 
 
@@ -294,21 +349,15 @@ def list_bookings():
 def cancel_booking(booking_id: int, request: Request):
     user = require_login(request)
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT user_id, status FROM bookings WHERE id = %s", (booking_id,))
+        cur.execute("SELECT user_id, status FROM bookings WHERE id = %s FOR UPDATE", (booking_id,))
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "找不到該筆預約")
-
         if row["user_id"] != user["id"] and user.get("role") != "admin":
             raise HTTPException(403, "權限不足：只能取消自己的預約")
-
         if row["status"] not in ("pending", "approved"):
-            raise HTTPException(400, "僅「待審核」或「已核准」的預約可以取消")
-
-        cur.execute(
-            "UPDATE bookings SET status = 'cancelled' WHERE id = %s",
-            (booking_id,),
-        )
+            raise HTTPException(400, "僅「待審核」或「已核准」的預約可以取消（狀態可能已被更新，請重新整理）")
+        cur.execute("UPDATE bookings SET status = 'cancelled' WHERE id = %s", (booking_id,))
         return {"id": booking_id, "status": "cancelled"}
 
 
@@ -318,27 +367,44 @@ def cancel_booking(booking_id: int, request: Request):
 @router.post("/api/bookings/{booking_id}/review")
 def review_booking(booking_id: int, data: ReviewIn, request: Request):
     require_admin(request)
-    status = "approved" if data.approved else "rejected"
+    comment = data.comment.strip()
     with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT room_id FROM bookings WHERE id = %s", (booking_id,))
+        first = cur.fetchone()
+        if not first:
+            raise HTTPException(404, "找不到該筆預約")
+        lock_room(cur, first["room_id"])        # 同一教室的核准依序處理
         cur.execute(
-            "SELECT room_id, booking_date, start_time, end_time, status FROM bookings WHERE id = %s",
+            "SELECT room_id, booking_date, start_time, end_time, status FROM bookings WHERE id = %s FOR UPDATE",
             (booking_id,),
         )
         row = cur.fetchone()
-        if not row:
-            raise HTTPException(404, "找不到該筆預約")
         if row["status"] != "pending":
-            raise HTTPException(400, "僅可審核待審核（pending）狀態的申請")
+            raise HTTPException(400, "這筆申請已經不是「待審核」狀態，可能已被處理，請重新整理")
 
-        # 若有借教室且管理員要核准，再次確認該時段沒有被模組三的新排定課程佔用
+        auto_rejected = []
         if data.approved and row["room_id"] is not None:
-            check_course_conflict(row["room_id"], row["booking_date"], row["start_time"], row["end_time"])
+            check_course_conflict(cur, row["room_id"], row["booking_date"], row["start_time"], row["end_time"])
+            hit = find_active_overlap(cur, row["room_id"], row["booking_date"], row["start_time"], row["end_time"],
+                                      exclude_id=booking_id)
+            if hit:
+                raise HTTPException(
+                    409, f"無法核准：{hm(hit['start_time'])}–{hm(hit['end_time'])} 已核准給 #{hit['id']}（{hit['user_name']}）")
+            # 同一教室、時間重疊、仍在待審核的其他申請 → 自動退件
+            cur.execute(
+                """UPDATE bookings SET status = 'rejected', review_comment = %s
+                   WHERE room_id = %s AND booking_date = %s AND status = 'pending' AND id <> %s
+                     AND NOT (end_time <= %s OR start_time >= %s)
+                   RETURNING id""",
+                (f"系統自動退件：此時段已核准給其他申請（#{booking_id}），請改選其他時段",
+                 row["room_id"], row["booking_date"], booking_id, row["start_time"], row["end_time"]),
+            )
+            auto_rejected = [r["id"] for r in cur.fetchall()]
 
-        cur.execute(
-            "UPDATE bookings SET status = %s, review_comment = %s WHERE id = %s",
-            (status, data.comment, booking_id),
-        )
-        return {"id": booking_id, "status": status}
+        status = "approved" if data.approved else "rejected"
+        cur.execute("UPDATE bookings SET status = %s, review_comment = %s WHERE id = %s",
+                    (status, comment or None, booking_id))
+        return {"id": booking_id, "status": status, "auto_rejected": auto_rejected}
 
 
 @router.post("/api/bookings/{booking_id}/{action}")
@@ -346,18 +412,15 @@ def handover(booking_id: int, action: str, request: Request):
     require_admin(request)
     if action not in ("borrow", "return"):
         raise HTTPException(400, "無效操作")
-
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT status FROM bookings WHERE id = %s", (booking_id,))
+        cur.execute("SELECT status FROM bookings WHERE id = %s FOR UPDATE", (booking_id,))
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "找不到該筆預約")
-
         if action == "borrow" and row["status"] != "approved":
-            raise HTTPException(400, "僅已核准（approved）的預約可註記借出")
+            raise HTTPException(400, "僅已核准的預約可註記借出（狀態可能已被更新，請重新整理）")
         if action == "return" and row["status"] != "borrowed":
-            raise HTTPException(400, "僅借出中（borrowed）的預約可確認歸還")
-
+            raise HTTPException(400, "僅借出中的預約可確認歸還（狀態可能已被更新，請重新整理）")
         status = "borrowed" if action == "borrow" else "returned"
         cur.execute("UPDATE bookings SET status = %s WHERE id = %s", (status, booking_id))
         return {"id": booking_id, "status": status}

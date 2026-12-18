@@ -13,6 +13,7 @@ import hmac
 import os
 import re
 import secrets
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
@@ -38,6 +39,40 @@ SELF_REGISTER_ROLES = ("user", "teacher")   # 管理員身分只能由管理員�
 # 預設管理員帳號：只在資料庫裡還沒有 admin 帳號時建立一次，已存在的 admin 不會被覆蓋。
 # 密碼從 .env 的 DEFAULT_ADMIN_PASSWORD 讀取；沒有設定就隨機產生，並在終端機印出一次。
 DEFAULT_ADMIN = {"username": "admin", "name": "系統管理員"}
+
+# 登入失敗次數限制：同一個帳號或同一個 IP 在 10 分鐘內錯 5 次，鎖 5 分鐘（防止暴力猜密碼）
+LOGIN_MAX_FAILS = 5
+LOGIN_WINDOW = 10 * 60
+LOGIN_LOCK = 5 * 60
+_login_fails: dict = {}   # key -> [失敗時間戳記...]
+
+
+def _throttle_keys(request: Request, username: str):
+    ip = request.client.host if request.client else "?"
+    return [f"u:{username.lower()}", f"ip:{ip}"]
+
+
+def _locked_seconds(keys) -> int:
+    now = time.time()
+    wait = 0
+    for k in keys:
+        fails = [t for t in _login_fails.get(k, []) if now - t < LOGIN_WINDOW]
+        _login_fails[k] = fails
+        if len(fails) >= LOGIN_MAX_FAILS:
+            wait = max(wait, int(LOGIN_LOCK - (now - fails[-1])))
+    return max(wait, 0)
+
+
+def _record_fail(keys):
+    now = time.time()
+    for k in keys:
+        _login_fails.setdefault(k, []).append(now)
+
+
+def _clear_fails(keys):
+    for k in keys:
+        _login_fails.pop(k, None)
+
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,30}$")
 PBKDF2_ROUNDS = 200_000
@@ -173,6 +208,11 @@ def login_page(request: Request, next: str = "/", msg: str = ""):
 @router.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/")):
     username = username.strip()
+    keys = _throttle_keys(request, username)
+    wait = _locked_seconds(keys)
+    if wait > 0:
+        return render(request, "login.html", next=safe_next(next), msg="", username=username,
+                      error=f"登入失敗次數過多，請 {max(1, (wait + 59) // 60)} 分鐘後再試")
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             "SELECT id, username, name, role, status, password_hash, review_note FROM users WHERE lower(username) = lower(%s)",
@@ -184,6 +224,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
         return render(request, "login.html", next=safe_next(next), msg="", error=msg, username=username)
 
     if not u or not verify_password(password, u["password_hash"]):
+        _record_fail(keys)
         if u and not u["password_hash"] and u["status"] == "approved":
             return fail("此帳號尚未設定密碼，請聯絡管理員重設密碼")
         return fail("帳號或密碼錯誤")
@@ -194,9 +235,16 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
     if u["status"] == "disabled":
         return fail("此帳號已被停用，請聯絡管理員")
 
+    _clear_fails(keys)
     request.session.clear()
     request.session["user"] = {"id": u["id"], "name": u["name"], "role": u["role"], "username": u["username"]}
     return RedirectResponse(safe_next(next), status_code=303)
+
+
+@router.get("/api/admin/pending-count")
+def api_pending_count(request: Request):
+    require_admin_page(request)
+    return {"count": pending_count()}
 
 
 @router.post("/logout")
