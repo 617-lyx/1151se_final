@@ -12,6 +12,7 @@
 - courses：課程與排定結果（assigned_room_id / status / assigned_rank）
 - course_preferences：教室志願（course_id, rank, room_id）
 - course_enrollments：學生選課（course_id, student_id, 加選當下的時間／教室快照）
+- course_departments：開課系所（course_id, department），系所清單見 DEPARTMENTS
 - 只讀取共用的 users / rooms / bookings，不更動其欄位
 
 學生（role == 'user'）可加選／退選已排定教室的課程，並查看自己的週課表；
@@ -137,7 +138,55 @@ CREATE TABLE IF NOT EXISTS course_enrollments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_enroll_student ON course_enrollments (student_id);
+
+CREATE TABLE IF NOT EXISTS course_departments (
+    course_id  INT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
+    department VARCHAR(60) NOT NULL
+);
 """
+
+
+# ---------------------------------------------------------------------------
+# 開課系所（依暨大官網「學術單位」https://www.ncnu.edu.tw/p/412-1000-318.php 建立；
+# 不含特色研究中心與暨大附中）
+# ---------------------------------------------------------------------------
+DEPARTMENTS = [
+    ("人文學院", [
+        "人文學院", "中國語文學系", "外國語文學系", "社會政策與社會工作學系", "公共行政與政策學系",
+        "歷史學系", "東南亞學系", "華語文教學碩士學位學程", "非營利組織經營管理碩士學位學程",
+        "原住民文化產業與社會工作學士學位學程原住民族專班", "文化創意與社會行銷碩士學位學程",
+        "長期照顧經營管理碩士在職學位學程",
+    ]),
+    ("管理學院", [
+        "管理學院", "國際企業學系", "經濟學系", "資訊管理學系", "財務金融學系",
+        "觀光休閒與餐旅管理學系", "管理學院學士班",
+        "管理學院商業管理及資訊科技創新應用全英語碩士學位學程", "新興產業策略與發展碩士學位學程",
+        "區域發展重點產業碩士專班", "經營管理碩士學位學程在職專班", "新興產業策略與發展博士學位學程",
+    ]),
+    ("科技學院", [
+        "科技學院", "土木工程學系", "資訊工程學系", "電機工程學系", "應用化學系",
+        "應用材料及光電工程學系", "科技學院學士班", "人工智慧與機器人碩士學位學程",
+        "智慧精準農業產學研發博士學位學程", "智慧半導體及綠色科技國際碩士學位學程",
+    ]),
+    ("教育學院", [
+        "教育學院", "國際文教與比較教育學系", "教育政策與行政學系", "諮商心理與人力資源發展學系",
+        "課程教學與科技研究所", "終身學習與人力資源發展碩士學位學程", "心理健康與諮詢碩士在職學位學程",
+        "教育學院學士班", "心理健康與輔導諮商碩士在職進修新加坡境外專班", "家庭教育研究中心",
+    ]),
+    ("水沙連學院", ["水沙連學院", "地方創生與跨域治理碩士學位學程"]),
+    ("護理暨健康福祉學院", [
+        "護理暨健康福祉學院", "護理學系", "高齡健康與長期照顧管理學士學位學程原住民族專班",
+        "學士後護理學系", "智慧健康管理碩士在職學位學程", "護理系暨健康福祉學院第三人生大學",
+        "健康福祉科技學士學位學程",
+    ]),
+    ("智慧暨永續農業專班", ["智慧暨永續農業學士學位學程"]),
+    ("智慧工程相關學系", [
+        "半導體工程與智慧科技學系", "智慧機械學系", "智慧製造與系統管理學系", "智慧車輛學系",
+        "智慧電能科技學系",
+    ]),
+    ("通識教育中心", ["通識教育中心", "體育組"]),
+]
+DEPARTMENT_COLLEGE = {d: college for college, depts in DEPARTMENTS for d in depts}
 
 
 def ensure_schema():
@@ -364,6 +413,7 @@ class CourseIn(BaseModel):
     preferences: List[Optional[int]] = []   # 依志願順序的 room_id，第一個為第一志願
     note: Optional[str] = None
     teacher_id: Optional[int] = None        # 只有管理員可指定；教師傳入會被忽略
+    department: Optional[str] = None        # 開課系所（DEPARTMENTS 之一）
 
 
 class MoveIn(BaseModel):
@@ -430,8 +480,15 @@ def clean_course(cur, data: CourseIn, user, existing=None) -> dict:
         if not cur.fetchone():
             raise HTTPException(400, "找不到目前登入的使用者，請重新登入")
 
+    department = (data.department or "").strip()
+    if not department:
+        raise HTTPException(400, "請選擇開課系所")
+    if department not in DEPARTMENT_COLLEGE:
+        raise HTTPException(400, "開課系所不在系所清單中")
+
     note = (data.note or "").strip() or None
     return {
+        "department": department,
         "teacher_id": teacher_id,
         "course_name": name,
         "course_date": data.course_date,
@@ -453,6 +510,20 @@ def save_preferences(cur, course_id: int, prefs: list):
         )
 
 
+def save_department(cur, course_id: int, department: str):
+    cur.execute(
+        """INSERT INTO course_departments (course_id, department) VALUES (%s, %s)
+           ON CONFLICT (course_id) DO UPDATE SET department = EXCLUDED.department""",
+        (course_id, department),
+    )
+
+
+def with_college(row: dict) -> dict:
+    """依 department 補上 college（未設定系所時兩者皆為 None）。"""
+    row["college"] = DEPARTMENT_COLLEGE.get(row.get("department"))
+    return row
+
+
 # ---------------------------------------------------------------------------
 # 查詢共用
 # ---------------------------------------------------------------------------
@@ -461,6 +532,7 @@ SELECT c.*, u.name AS teacher_name,
        ar.room_code AS assigned_room_code, ar.name AS assigned_room_name,
        ar.capacity AS assigned_room_capacity,
        (SELECT COUNT(*) FROM course_enrollments ce WHERE ce.course_id = c.id)::int AS enrolled_count,
+       (SELECT cd.department FROM course_departments cd WHERE cd.course_id = c.id) AS department,
        COALESCE((
            SELECT json_agg(json_build_object('rank', p.rank, 'room_id', p.room_id,
                                              'room_code', r.room_code, 'room_name', r.name)
@@ -491,7 +563,7 @@ def can_edit(user, course) -> bool:
 
 def present(user, course) -> dict:
     """加上 can_edit 旗標；非本人或管理員看不到備註。"""
-    row = dict(course)
+    row = with_college(dict(course))
     row["can_edit"] = can_edit(user, course)
     if not row["can_edit"]:
         row["note"] = None
@@ -519,6 +591,12 @@ def schedule_rooms(request: Request):
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("SELECT id, room_code, name FROM rooms ORDER BY room_code")
         return cur.fetchall()
+
+
+@router.get("/api/schedule/departments")
+def schedule_departments(request: Request):
+    require_login(request)
+    return [{"college": college, "departments": depts} for college, depts in DEPARTMENTS]
 
 
 @router.get("/api/schedule/teachers")
@@ -644,6 +722,7 @@ def create_course(data: CourseIn, request: Request):
         )
         course_id = cur.fetchone()["id"]
         save_preferences(cur, course_id, d["preferences"])
+        save_department(cur, course_id, d["department"])
         return present(user, fetch_course(cur, course_id))
 
 
@@ -683,6 +762,7 @@ def update_course(course_id: int, data: CourseIn, request: Request):
                 (course_id,),
             )
         save_preferences(cur, course_id, d["preferences"])
+        save_department(cur, course_id, d["department"])
         result = present(user, fetch_course(cur, course_id))
         result["reset"] = reset and old["status"] != "pending"
         return result
@@ -923,7 +1003,7 @@ class EnrollIn(BaseModel):
 STUDENT_COURSE_SELECT = """
 SELECT c.id, c.teacher_id, c.course_name, c.course_date, c.start_time, c.end_time,
        c.repeat_weekly, c.repeat_until, c.status, c.assigned_room_id,
-       u.name AS teacher_name,
+       u.name AS teacher_name, cd.department,
        ar.room_code AS assigned_room_code, ar.name AS assigned_room_name, ar.capacity AS room_capacity,
        (SELECT COUNT(*) FROM course_enrollments x WHERE x.course_id = c.id)::int AS enrolled_count,
        e.id AS enrollment_id, e.created_at AS enrolled_at,
@@ -932,6 +1012,7 @@ SELECT c.id, c.teacher_id, c.course_name, c.course_date, c.start_time, c.end_tim
 FROM courses c
 JOIN users u ON u.id = c.teacher_id
 LEFT JOIN rooms ar ON ar.id = c.assigned_room_id
+LEFT JOIN course_departments cd ON cd.course_id = c.id
 LEFT JOIN course_enrollments e ON e.course_id = c.id AND e.student_id = %(sid)s
 LEFT JOIN rooms sr ON sr.id = e.snap_room_id
 """
@@ -939,7 +1020,7 @@ LEFT JOIN rooms sr ON sr.id = e.snap_room_id
 STUDENT_COURSE_KEYS = (
     "id", "teacher_id", "course_name", "course_date", "start_time", "end_time",
     "repeat_weekly", "repeat_until", "status", "assigned_room_id", "teacher_name",
-    "assigned_room_code", "assigned_room_name", "room_capacity", "enrolled_count",
+    "assigned_room_code", "assigned_room_name", "room_capacity", "enrolled_count", "department",
 )
 
 
@@ -975,7 +1056,7 @@ def conflict_message(course, other, start: date, end: date) -> str:
 
 def student_course(row, my_courses: list, today: date) -> dict:
     """整理成學生看到的課程資料，並加上選課狀態與異動標示。my_courses = 自己已選的所有課程。"""
-    r = {k: row[k] for k in STUDENT_COURSE_KEYS}
+    r = with_college({k: row[k] for k in STUDENT_COURSE_KEYS})
     cap, count = row["room_capacity"], row["enrolled_count"]
     enrolled = row["enrollment_id"] is not None
     r["is_enrolled"] = enrolled

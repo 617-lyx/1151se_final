@@ -59,3 +59,9 @@ CREATE TABLE IF NOT EXISTS course_enrollments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_enroll_student ON course_enrollments (student_id);
+
+-- 開課系所：一門課一個系所（系所清單寫在 app/schedule.py 的 DEPARTMENTS），課程刪除時一併刪除
+CREATE TABLE IF NOT EXISTS course_departments (
+    course_id  INT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
+    department VARCHAR(60) NOT NULL
+);

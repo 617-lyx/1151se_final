@@ -440,6 +440,8 @@
         </h2>
         <div class="enroll-filters">
           <input type="text" id="enrollSearch" placeholder="搜尋課程名稱、老師或教室" />
+          <select id="enrollCollege"><option value="">全部學院</option></select>
+          <select id="enrollDept"><option value="">全部系所</option></select>
           <select id="enrollTeacher"><option value="">全部老師</option></select>
           <select id="enrollWeekday">
             <option value="">全部星期</option>
@@ -583,6 +585,17 @@
             <div class="form-group">
               <label class="form-label" for="fName">課程名稱 <span class="required">*</span></label>
               <input type="text" id="fName" maxlength="100" required />
+            </div>
+
+            <div class="form-group time-row">
+              <div>
+                <label class="form-label" for="fCollege">開課學院 <span class="required">*</span></label>
+                <select id="fCollege" required></select>
+              </div>
+              <div>
+                <label class="form-label" for="fDept">開課系所 <span class="required">*</span></label>
+                <select id="fDept" required></select>
+              </div>
             </div>
 
             {% if user.role == 'admin' %}
@@ -736,7 +749,35 @@
 
     let ROOMS = [];
     let TEACHERS = [];
+    let DEPTS = [];        // 開課系所清單：[{ college, departments: [...] }]
     let COURSES = [];
+
+    // ---------------- 開課系所 ----------------
+    function collegeOfDept(dept) {
+      const g = DEPTS.find(x => x.departments.includes(dept));
+      return g ? g.college : "";
+    }
+
+    function fillCollegeSelect(sel, blankText) {
+      sel.innerHTML = `<option value="">${escapeHtml(blankText)}</option>` +
+        DEPTS.map(g => `<option value="${escapeHtml(g.college)}">${escapeHtml(g.college)}</option>`).join("");
+    }
+
+    // 選了學院就只列該學院的系所；沒選學院時依學院分組列出全部系所
+    function fillDeptSelect(sel, college, blankText, extra = "") {
+      const groups = college ? DEPTS.filter(g => g.college === college) : DEPTS;
+      const opt = d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`;
+      sel.innerHTML = `<option value="">${escapeHtml(blankText)}</option>` + extra +
+        (college
+          ? groups.flatMap(g => g.departments).map(opt).join("")
+          : groups.map(g => `<optgroup label="${escapeHtml(g.college)}">${g.departments.map(opt).join("")}</optgroup>`).join(""));
+    }
+
+    function renderDept(c) {
+      return c.department
+        ? `<span class="sub-text">${escapeHtml(c.college || collegeOfDept(c.department))}・${escapeHtml(c.department)}</span>`
+        : `<span class="sub-text">系所未設定</span>`;
+    }
     let editingId = null;
 
     const $ = id => document.getElementById(id);
@@ -868,6 +909,7 @@
           <tr class="${editingId === id ? "editing" : ""}">
             <td>
               <strong>${escapeHtml(c.course_name)}</strong>
+              ${renderDept(c)}
               ${c.note ? `<span class="sub-text">備註：${escapeHtml(c.note)}</span>` : ""}
             </td>
             ${IS_ADMIN ? `<td>${escapeHtml(c.teacher_name)}</td>` : ""}
@@ -964,6 +1006,8 @@
       $("fDate").value = localDateStr(new Date());
       $("fStart").value = "09:00";
       $("fEnd").value = "12:00";
+      $("fCollege").value = "";
+      fillDeptSelect($("fDept"), "", "請選擇系所");
       $("repeatBox").style.display = "none";
       $("formTitle").textContent = "登記新課程";
       $("btnSubmit").textContent = "送出課程登記";
@@ -976,6 +1020,11 @@
       editingId = c.id;
       $("fName").value = c.course_name;
       if (IS_ADMIN) $("fTeacher").value = String(c.teacher_id);
+      // 舊課程沒有系所 → 留空，存檔前必須選
+      const college = c.department ? (c.college || collegeOfDept(c.department)) : "";
+      $("fCollege").value = college;
+      fillDeptSelect($("fDept"), college, "請選擇系所");
+      $("fDept").value = c.department || "";
       $("fDate").value = c.course_date;
       $("fStart").value = hm(c.start_time);
       $("fEnd").value = hm(c.end_time);
@@ -1017,9 +1066,11 @@
         repeat_weekly: repeat,
         repeat_until: repeat ? ($("fUntil").value || null) : null,
         preferences: prefs,
+        department: $("fDept").value || null,
         note: $("fNote").value.trim() || null
       };
       if (!body.course_name) throw new Error("課程名稱不可空白");
+      if (!body.department) throw new Error("請選擇開課系所");
       if (IS_ADMIN) body.teacher_id = $("fTeacher").value ? Number($("fTeacher").value) : null;
       return body;
     }
@@ -1488,13 +1539,23 @@
 
     function renderEnrollCourses() {
       const keyword = $("enrollSearch").value.trim().toLowerCase();
+      const college = $("enrollCollege").value;
+      const dept = $("enrollDept").value;
       const teacher = $("enrollTeacher").value;
       const weekday = $("enrollWeekday").value;
       const show = $("enrollShow").value;
       const rows = ENROLL_COURSES.filter(c => {
         if (keyword) {
-          const text = [c.course_name, c.teacher_name, c.assigned_room_code, c.assigned_room_name].join(" ").toLowerCase();
+          const text = [c.course_name, c.teacher_name, c.assigned_room_code, c.assigned_room_name, c.department]
+            .join(" ").toLowerCase();
           if (!text.includes(keyword)) return false;
+        }
+        if (dept === "__none__") {
+          if (c.department) return false;
+        } else if (dept) {
+          if (c.department !== dept) return false;
+        } else if (college && c.college !== college) {
+          return false;
         }
         if (teacher && String(c.teacher_id) !== teacher) return false;
         if (weekday !== "" && String(new Date(c.course_date + "T00:00:00").getDay()) !== weekday) return false;
@@ -1518,7 +1579,7 @@
 
       $("enrollTableBody").innerHTML = rows.map(c => `
         <tr class="${hasAlert(c) ? "row-alert" : ""}">
-          <td><strong>${escapeHtml(c.course_name)}</strong>${enrollTags(c)}${alertList(c)}</td>
+          <td><strong>${escapeHtml(c.course_name)}</strong>${renderDept(c)}${enrollTags(c)}${alertList(c)}</td>
           <td>${escapeHtml(c.teacher_name)}</td>
           <td>${renderWhen(c)}</td>
           <td>${enrollRoomText(c)}</td>
@@ -1570,8 +1631,15 @@
     }
 
     function setupEnroll() {
+      const NONE = `<option value="__none__">系所未設定</option>`;
+      fillCollegeSelect($("enrollCollege"), "全部學院");
+      fillDeptSelect($("enrollDept"), "", "全部系所", NONE);
+      $("enrollCollege").addEventListener("change", () => {
+        fillDeptSelect($("enrollDept"), $("enrollCollege").value, "全部系所", $("enrollCollege").value ? "" : NONE);
+        renderEnrollCourses();
+      });
       $("enrollSearch").addEventListener("input", renderEnrollCourses);
-      ["enrollTeacher", "enrollWeekday", "enrollShow"].forEach(id => $(id).addEventListener("change", renderEnrollCourses));
+      ["enrollDept", "enrollTeacher", "enrollWeekday", "enrollShow"].forEach(id => $(id).addEventListener("change", renderEnrollCourses));
       $("btnReloadEnroll").addEventListener("click", loadEnrollCourses);
       $("enrollTableBody").addEventListener("click", e => {
         const btn = e.target.closest("button[data-act]");
@@ -1795,7 +1863,9 @@
     // ---------------- 初始化 ----------------
     async function init() {
       try {
-        [ROOMS, TEACHERS] = await Promise.all([api("/api/schedule/rooms"), api("/api/schedule/teachers")]);
+        [ROOMS, TEACHERS, DEPTS] = await Promise.all([
+          api("/api/schedule/rooms"), api("/api/schedule/teachers"), api("/api/schedule/departments")
+        ]);
       } catch (err) {
         if ($("calError")) $("calError").textContent = err.message;
         if ($("formError")) $("formError").textContent = err.message;
@@ -1809,6 +1879,18 @@
     }
 
     function setupCourseForm() {
+      fillCollegeSelect($("fCollege"), "請選擇學院");
+      fillDeptSelect($("fDept"), "", "請選擇系所");
+      $("fCollege").addEventListener("change", () => fillDeptSelect($("fDept"), $("fCollege").value, "請選擇系所"));
+      // 先選系所也可以：自動帶出所屬學院
+      $("fDept").addEventListener("change", () => {
+        const d = $("fDept").value;
+        if (d && !$("fCollege").value) {
+          $("fCollege").value = collegeOfDept(d);
+          fillDeptSelect($("fDept"), $("fCollege").value, "請選擇系所");
+          $("fDept").value = d;
+        }
+      });
       fillRoomSelect($("fPref1"), "請選擇教室");
       fillRoomSelect($("fPref2"), "（不填）");
       fillRoomSelect($("fPref3"), "（不填）");
