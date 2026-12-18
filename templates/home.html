@@ -131,7 +131,7 @@
                     </span>
                 </span>
                 {% if user.role == 'admin' %}
-                    <a href="/admin/users" class="nav-link">帳號管理</a>
+                    <a href="/admin/users" class="nav-link">帳號審核{% if pending_count %}<span class="dot">{{ pending_count }}</span>{% endif %}</a>
                 {% endif %}
                 <a href="/account" class="nav-link">我的帳號</a>
                 <form action="/logout" method="post" style="margin: 0;">
