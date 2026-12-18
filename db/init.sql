@@ -27,8 +27,11 @@ CREATE TABLE IF NOT EXISTS booking_items (
     item_name VARCHAR(80) NOT NULL
 );
 
-INSERT INTO users (name, role) VALUES ('測試學生', 'user'), ('空間管理員', 'admin')
-ON CONFLICT DO NOTHING;
+-- 預設使用者：已經存在就不重複新增（可重複執行）
+INSERT INTO users (name, role)
+SELECT v.name, v.role FROM (VALUES ('測試學生', 'user'), ('空間管理員', 'admin')) AS v(name, role)
+WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.name = v.name);
+-- 帳號、密碼等欄位由 app/auth.py 啟動時自動補上（ensure_schema）
 
 INSERT INTO rooms (room_code, name) VALUES
     ('管457', '一般教室 (60人)'),

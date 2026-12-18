@@ -13,6 +13,7 @@ import hmac
 import os
 import re
 import secrets
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
@@ -34,15 +35,24 @@ ROLE_TEXT = {"user": "學生 / 一般使用者", "teacher": "教師", "admin": "
 STATUS_TEXT = {"pending": "待審核", "approved": "已核准", "rejected": "已退件", "disabled": "已停用"}
 SELF_REGISTER_ROLES = ("user", "teacher")   # 管理員身分只能由管理員指派
 
-# 預設管理員帳號（第一次啟動時建立，登入後請立即修改密碼）
-DEFAULT_ADMIN = {"username": "admin", "name": "系統管理員", "password": "admin1234"}
+# 預設管理員帳號：只在資料庫裡還沒有 admin 帳號時建立一次，已存在的 admin 不會被覆蓋。
+# 密碼從 .env 的 DEFAULT_ADMIN_PASSWORD 讀取；沒有設定就隨機產生，並在終端機印出一次。
+DEFAULT_ADMIN = {"username": "admin", "name": "系統管理員"}
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,30}$")
 PBKDF2_ROUNDS = 200_000
 
 
+@contextmanager
 def get_conn():
-    return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+    """取得資料庫連線：區塊正常結束就 commit、發生例外就 rollback，最後一定關閉連線。
+    用法不變：with get_conn() as conn, conn.cursor() as cur: ..."""
+    conn = psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -99,11 +109,21 @@ def ensure_schema():
             cur.execute("SELECT 1 FROM users WHERE name = %s", (name,))
             if cur.fetchone():
                 name = name + "（admin）"
+            password = os.getenv("DEFAULT_ADMIN_PASSWORD", "").strip()
+            generated = not password
+            if generated:
+                password = "Admin" + secrets.token_hex(4)   # 例如 Admin3fa91c2b，符合密碼規則
             cur.execute(
                 """INSERT INTO users (username, name, role, status, password_hash)
                    VALUES (%s, %s, 'admin', 'approved', %s)""",
-                (DEFAULT_ADMIN["username"], name, hash_password(DEFAULT_ADMIN["password"])),
+                (DEFAULT_ADMIN["username"], name, hash_password(password)),
             )
+            if generated:
+                print("=" * 60)
+                print(f"[帳號] 已建立預設管理員：帳號 admin，密碼 {password}")
+                print("       這組密碼只會顯示這一次，請登入後到「我的帳號」修改密碼。")
+                print("       （若想自訂，可在 .env 設定 DEFAULT_ADMIN_PASSWORD 後再首次啟動）")
+                print("=" * 60)
 
 
 # ---------------------------------------------------------------------------

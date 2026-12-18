@@ -390,8 +390,13 @@ function renderMap() {
     <span style="font-weight:bold;color:#475569;margin-left:6px">${esc(b)}</span>
     ${[...groups[b]].sort((a, c) => floorSortKey(a).localeCompare(floorSortKey(c))).map(f => `
       <button class="floor-btn ${mapFloor && mapFloor.building === b && mapFloor.floor === f ? "active" : ""}"
-        onclick='mapFloor={building:${JSON.stringify(b)},floor:${JSON.stringify(f)}};renderMap()'>${esc(floorLabel(f))}</button>`).join("")}
+        data-building="${esc(b)}" data-floor="${esc(f)}">${esc(floorLabel(f))}</button>`).join("")}
   `).join("");
+  // 樓層按鈕：用 data-* 屬性＋事件監聽，不把資料組進 onclick 字串（避免 XSS）
+  $("floorBtns").querySelectorAll(".floor-btn").forEach(btn => btn.addEventListener("click", () => {
+    mapFloor = { building: btn.dataset.building, floor: btn.dataset.floor };
+    renderMap();
+  }));
   if (!mapFloor) { $("floorSvg").innerHTML = ""; return; }
   drawFloor($("floorSvg"), mapFloor.building, mapFloor.floor, {
     highlight: r => matches(r),
@@ -550,7 +555,7 @@ async function loadWeek() {
               <b>${hm(b.start_time)}–${hm(b.end_time)}</b><br>📚 ${esc(b.course_name)}
               ${b.user_name ? `<span class="who">・${esc(b.user_name)}</span>` : ""}
             </div>` : `
-            <div class="slot ${b.status}" title="${esc((b.items || []).join("、"))}">
+            <div class="slot ${esc(b.status)}" title="${esc((b.items || []).join("、"))}">
               <b>${hm(b.start_time)}–${hm(b.end_time)}</b><br>${STATUS_TEXT[b.status] || b.status}
               ${b.user_name ? `<span class="who">・${esc(b.user_name)}</span>` : ""}
             </div>`).join("") : '<div class="none">無課程／借用</div>'}

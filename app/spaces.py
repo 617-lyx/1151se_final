@@ -15,6 +15,7 @@ import io
 import math
 import os
 import re
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -99,12 +100,20 @@ OFFICIAL_POSITIONS = {
     "管406": (4351, 1716, 218, 367),
     "管405": (4119, 1716, 224, 367),
 }
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_PANORAMA_WIDTH = 4096  # 超過多數手機 WebGL 的貼圖上限會無法顯示，上傳時自動縮小
 
 
+@contextmanager
 def get_conn():
-    return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+    """取得資料庫連線：區塊正常結束就 commit、發生例外就 rollback，最後一定關閉連線。
+    用法不變：with get_conn() as conn, conn.cursor() as cur: ..."""
+    conn = psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def require_admin(request: Request):
@@ -572,7 +581,7 @@ async def upload_panorama(room_id: int, request: Request, file: UploadFile = Fil
     require_admin(request)
     raw = await file.read()
     if len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "檔案太大（上限 15MB）")
+        raise HTTPException(413, "檔案太大（上限 5MB），請先壓縮圖片或降低解析度後再上傳")
     try:
         from PIL import Image
         img = Image.open(io.BytesIO(raw))
