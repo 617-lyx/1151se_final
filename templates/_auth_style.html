@@ -14,7 +14,12 @@
   input:focus, select:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
   .hint { font-size: .8rem; color: #94a3b8; margin-top: 5px; }
   .pw { position: relative; }
-  .pw button { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: none; background: none; color: #64748b; cursor: pointer; font-size: .82rem; font-family: inherit; }
+  .pw input { padding-right: 44px; }
+  /* 隱藏 Edge / IE 內建的顯示密碼眼睛，避免和自訂按鈕重疊 */
+  input::-ms-reveal, input::-ms-clear { display: none; }
+  .pw button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: none; background: none; color: #94a3b8; cursor: pointer; border-radius: 6px; display: flex; align-items: center; justify-content: center; padding: 0; }
+  .pw button:hover { color: #2563eb; background: #eff6ff; }
+  .pw button svg { width: 20px; height: 20px; }
   .btn-main { width: 100%; margin-top: 22px; padding: 12px; border: none; border-radius: 8px; background: #2563eb; color: #fff; font-size: 1rem; font-weight: bold; cursor: pointer; font-family: inherit; }
   .btn-main:hover { background: #1d4ed8; }
   .alert { padding: 10px 12px; border-radius: 8px; font-size: .9rem; margin-bottom: 6px; }
@@ -31,9 +36,16 @@
   .back:hover { color: #2563eb; }
 </style>
 <script>
+  const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
   function togglePw(btn) {
     const i = btn.previousElementSibling;
-    i.type = i.type === "password" ? "text" : "password";
-    btn.textContent = i.type === "password" ? "顯示" : "隱藏";
+    const show = i.type === "password";
+    i.type = show ? "text" : "password";
+    btn.innerHTML = show ? EYE_OFF : EYE;
+    btn.title = btn.ariaLabel = show ? "隱藏密碼" : "顯示密碼";
   }
+  document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll(".pw button").forEach(b => { b.innerHTML = EYE; b.title = b.ariaLabel = "顯示密碼"; });
+  });
 </script>
