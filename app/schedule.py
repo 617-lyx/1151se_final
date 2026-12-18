@@ -6,6 +6,8 @@
 - 教師（role == 'teacher'）登記課程時段與教室志願（第一志願必填，最多 MAX_PREFERENCES 個），
   只能新增／修改／刪除自己的課程
 - 課程可為「單次」或「每週重複」（course_date 起每 7 天一次，直到 repeat_until）
+- 上課時間以學校節次為單位（PERIODS：x y a b c d z e f g h i j k l m）；
+  勾選不連續的節次時自動拆成多門課（例如 ab、e 各一門）
 - 管理員（role == 'admin'）可管理所有課程、指派老師、手動指定排定教室
 
 資料表（啟動時由 ensure_schema() 自動建立，可重複執行；SQL 另存於 db/module3_schedule.sql）
@@ -40,8 +42,21 @@ TEMPLATE_DIR = BASE_DIR / "templates" if (BASE_DIR / "templates").exists() else 
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 
 MAX_PREFERENCES = 3            # 志願數上限（資料表不限制，要擴充只改這裡）
-DAY_START = time(8, 0)         # 可排課時間範圍（與週日曆顯示範圍一致）
-DAY_END = time(22, 0)
+# 學校節次（依時間先後排列）：上課時間一律以節次為單位
+PERIODS = [
+    ("x", time(6, 10), time(7, 0)),   ("y", time(7, 10), time(8, 0)),
+    ("a", time(8, 10), time(9, 0)),   ("b", time(9, 10), time(10, 0)),
+    ("c", time(10, 10), time(11, 0)), ("d", time(11, 10), time(12, 0)),
+    ("z", time(12, 10), time(13, 0)),
+    ("e", time(13, 30), time(14, 20)), ("f", time(14, 30), time(15, 20)),
+    ("g", time(15, 30), time(16, 20)), ("h", time(16, 30), time(17, 20)),
+    ("i", time(17, 30), time(18, 20)), ("j", time(18, 30), time(19, 20)),
+    ("k", time(19, 30), time(20, 20)), ("l", time(20, 30), time(21, 20)),
+    ("m", time(21, 30), time(22, 20)),
+]
+PERIOD_INDEX = {code: i for i, (code, _, _) in enumerate(PERIODS)}
+DAY_START = PERIODS[0][1]      # 06:10，可排課時間範圍（與週日曆顯示範圍一致）
+DAY_END = PERIODS[-1][2]       # 22:20
 MAX_REPEAT_DAYS = 366          # 每週重複課程最長期間
 ASSIGN_LOCK_KEY = 30001        # 排定教室時使用的 advisory lock，避免同時排定造成重複佔用
 ENROLL_LOCK_KEY = 30002        # 加選時以 (ENROLL_LOCK_KEY, student_id) 上鎖，同一位學生的加選依序處理
@@ -197,6 +212,16 @@ def ensure_schema():
             """UPDATE courses SET status = 'pending', assigned_rank = NULL, updated_at = now()
                WHERE status = 'assigned' AND assigned_room_id IS NULL"""
         )
+        # 改用節次後：舊課程的時間若沒有對齊節次，換成最接近的節次（已對齊的不會再動，可重複執行）
+        cur.execute("SELECT id, start_time, end_time FROM courses")
+        for row in cur.fetchall():
+            if period_range(row["start_time"], row["end_time"]):
+                continue
+            s, e = snap_to_periods(row["start_time"], row["end_time"])
+            cur.execute(
+                "UPDATE courses SET start_time = %s, end_time = %s, updated_at = now() WHERE id = %s",
+                (s, e, row["id"]),
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +296,57 @@ def has_blockers(blockers: dict) -> bool:
 
 def _hm(t: time) -> str:
     return t.strftime("%H:%M")
+
+
+# ---------------------------------------------------------------------------
+# 節次換算
+# ---------------------------------------------------------------------------
+def period_blocks(codes: List[str]) -> list:
+    """勾選的節次 → 連續區段 [(start_time, end_time, "efg"), ...]；不連續的節次會拆成多段。"""
+    idx = sorted({PERIOD_INDEX[c] for c in codes})
+    blocks, run = [], []
+    for i in idx:
+        if run and i != run[-1] + 1:
+            blocks.append(run); run = []
+        run.append(i)
+    if run:
+        blocks.append(run)
+    return [(PERIODS[r[0]][1], PERIODS[r[-1]][2], "".join(PERIODS[i][0] for i in r)) for r in blocks]
+
+
+def period_range(start_t: time, end_t: time) -> Optional[tuple]:
+    """時間剛好對齊節次時回傳 (第一節, 最後一節) 的索引，否則 None。"""
+    s = next((i for i, p in enumerate(PERIODS) if p[1] == start_t), None)
+    e = next((i for i, p in enumerate(PERIODS) if p[2] == end_t), None)
+    return (s, e) if s is not None and e is not None and s <= e else None
+
+
+def period_codes(start_t: time, end_t: time) -> str:
+    """例如 13:30-16:20 → "efg"；時間沒有對齊節次時回傳空字串。"""
+    r = period_range(start_t, end_t)
+    return "".join(PERIODS[i][0] for i in range(r[0], r[1] + 1)) if r else ""
+
+
+def time_text(start_t: time, end_t: time) -> str:
+    """例如「efg（13:30-16:20）」；沒有對齊節次時只顯示時間。"""
+    codes = period_codes(start_t, end_t)
+    hm = f"{_hm(start_t)}-{_hm(end_t)}"
+    return f"{codes}（{hm}）" if codes else hm
+
+
+def snap_to_periods(start_t: time, end_t: time) -> tuple:
+    """把任意時間換成最接近的節次：開始時間對齊最近的節次開始，結束時間對齊最近的節次結束。"""
+    def minutes(t: time) -> int:
+        return t.hour * 60 + t.minute
+    s = min(range(len(PERIODS)), key=lambda i: (abs(minutes(PERIODS[i][1]) - minutes(start_t)), i))
+    e = min(range(len(PERIODS)), key=lambda i: (abs(minutes(PERIODS[i][2]) - minutes(end_t)), i))
+    e = max(e, s)
+    return PERIODS[s][1], PERIODS[e][2]
+
+
+def require_periods(start_t: time, end_t: time):
+    if not period_range(start_t, end_t):
+        raise HTTPException(400, "上課時間必須對齊節次（例如 a 08:10、e 13:30 開始）")
 
 
 def describe_blockers(blockers: dict) -> str:
@@ -414,6 +490,7 @@ class CourseIn(BaseModel):
     note: Optional[str] = None
     teacher_id: Optional[int] = None        # 只有管理員可指定；教師傳入會被忽略
     department: Optional[str] = None        # 開課系所（DEPARTMENTS 之一）
+    periods: Optional[List[str]] = None     # 勾選的節次（例如 ["a", "b", "e"]）；有給時以節次為準
 
 
 class MoveIn(BaseModel):
@@ -435,14 +512,24 @@ def clean_course(cur, data: CourseIn, user, existing=None) -> dict:
         raise HTTPException(400, "課程名稱不可超過 100 字")
     if not data.course_date:
         raise HTTPException(400, "請選擇日期")
-    if not data.start_time or not data.end_time:
-        raise HTTPException(400, "請填寫開始與結束時間")
-    start_t = data.start_time.replace(second=0, microsecond=0, tzinfo=None)
-    end_t = data.end_time.replace(second=0, microsecond=0, tzinfo=None)
-    if end_t <= start_t:
-        raise HTTPException(400, "結束時間要晚於開始時間")
-    if start_t < DAY_START or end_t > DAY_END:
-        raise HTTPException(400, f"上課時間需介於 {_hm(DAY_START)} 到 {_hm(DAY_END)} 之間")
+    if data.periods is not None:
+        codes = [str(c).strip().lower() for c in data.periods]
+        if not codes:
+            raise HTTPException(400, "請至少勾選一個節次")
+        bad = [c for c in codes if c not in PERIOD_INDEX]
+        if bad:
+            raise HTTPException(400, f"不認得的節次：{'、'.join(bad)}")
+        blocks = period_blocks(codes)
+    else:
+        if not data.start_time or not data.end_time:
+            raise HTTPException(400, "請勾選上課節次")
+        start_t = data.start_time.replace(second=0, microsecond=0, tzinfo=None)
+        end_t = data.end_time.replace(second=0, microsecond=0, tzinfo=None)
+        if end_t <= start_t:
+            raise HTTPException(400, "結束時間要晚於開始時間")
+        require_periods(start_t, end_t)
+        blocks = [(start_t, end_t, period_codes(start_t, end_t))]
+    start_t, end_t = blocks[0][0], blocks[0][1]
 
     repeat_until = None
     if data.repeat_weekly:
@@ -488,6 +575,7 @@ def clean_course(cur, data: CourseIn, user, existing=None) -> dict:
 
     note = (data.note or "").strip() or None
     return {
+        "blocks": blocks,           # 不連續的節次 → 多段，第一段存在這門課，其餘另外新增課程
         "department": department,
         "teacher_id": teacher_id,
         "course_name": name,
@@ -707,23 +795,40 @@ def get_course(course_id: int, request: Request):
         return present(user, fetch_course(cur, course_id))
 
 
+def insert_course(cur, d: dict, start_t: time, end_t: time) -> int:
+    """新增一門課（含志願與開課系所），回傳新課程 id。"""
+    cur.execute(
+        """INSERT INTO courses (teacher_id, course_name, course_date, start_time, end_time,
+                                repeat_weekly, repeat_until, note)
+           VALUES (%(teacher_id)s, %(course_name)s, %(course_date)s, %(start_time)s, %(end_time)s,
+                   %(repeat_weekly)s, %(repeat_until)s, %(note)s)
+           RETURNING id""",
+        dict(d, start_time=start_t, end_time=end_t),
+    )
+    course_id = cur.fetchone()["id"]
+    save_preferences(cur, course_id, d["preferences"])
+    save_department(cur, course_id, d["department"])
+    return course_id
+
+
+def split_info(d: dict, ids: list) -> dict:
+    """不連續節次拆成多門課時，回傳給前端顯示的說明。"""
+    if len(ids) <= 1:
+        return {"split_ids": ids, "split_message": None}
+    parts = "、".join(code for _, _, code in d["blocks"])
+    return {"split_ids": ids,
+            "split_message": f"勾選的節次不連續，已拆成 {len(ids)} 門課登記（{parts}），之後各自排教室與選課"}
+
+
 @router.post("/api/schedule/courses")
 def create_course(data: CourseIn, request: Request):
     user = require_editor(request)
     with get_conn() as conn, conn.cursor() as cur:
         d = clean_course(cur, data, user)
-        cur.execute(
-            """INSERT INTO courses (teacher_id, course_name, course_date, start_time, end_time,
-                                    repeat_weekly, repeat_until, note)
-               VALUES (%(teacher_id)s, %(course_name)s, %(course_date)s, %(start_time)s, %(end_time)s,
-                       %(repeat_weekly)s, %(repeat_until)s, %(note)s)
-               RETURNING id""",
-            d,
-        )
-        course_id = cur.fetchone()["id"]
-        save_preferences(cur, course_id, d["preferences"])
-        save_department(cur, course_id, d["department"])
-        return present(user, fetch_course(cur, course_id))
+        ids = [insert_course(cur, d, s, e) for s, e, _ in d["blocks"]]
+        result = present(user, fetch_course(cur, ids[0]))
+        result.update(split_info(d, ids))
+        return result
 
 
 @router.put("/api/schedule/courses/{course_id}")
@@ -763,7 +868,10 @@ def update_course(course_id: int, data: CourseIn, request: Request):
             )
         save_preferences(cur, course_id, d["preferences"])
         save_department(cur, course_id, d["department"])
+        # 不連續的節次：第一段留在這門課，其餘段另外新增同名課程
+        ids = [course_id] + [insert_course(cur, d, s, e) for s, e, _ in d["blocks"][1:]]
         result = present(user, fetch_course(cur, course_id))
+        result.update(split_info(d, ids))
         result["reset"] = reset and old["status"] != "pending"
         return result
 
@@ -915,8 +1023,7 @@ def move_course(course_id: int, data: MoveIn, request: Request):
     end_t = data.end_time.replace(second=0, microsecond=0, tzinfo=None)
     if end_t <= start_t:
         raise HTTPException(400, "結束時間要晚於開始時間")
-    if start_t < DAY_START or end_t > DAY_END:
-        raise HTTPException(400, f"上課時間需介於 {_hm(DAY_START)} 到 {_hm(DAY_END)} 之間")
+    require_periods(start_t, end_t)
     if abs(data.day_delta) > MAX_REPEAT_DAYS:
         raise HTTPException(400, "移動的天數過大")
 
@@ -1029,11 +1136,11 @@ def last_date(course) -> date:
 
 
 def when_text(course_date: date, repeat_until: Optional[date], start_time: time, end_time: time) -> str:
-    """例如「每週三 2026-09-09～2027-01-13 10:00-12:00」或「2026-09-09（三） 10:00-12:00」。"""
+    """例如「每週三 2026-09-09～2027-01-13 cd（10:10-12:00）」或「2026-09-09（三） cd（10:10-12:00）」。"""
     wd = WEEKDAY_TEXT[course_date.isoweekday() % 7]
     if repeat_until:
-        return f"每週{wd} {course_date}～{repeat_until} {_hm(start_time)}-{_hm(end_time)}"
-    return f"{course_date}（{wd}） {_hm(start_time)}-{_hm(end_time)}"
+        return f"每週{wd} {course_date}～{repeat_until} {time_text(start_time, end_time)}"
+    return f"{course_date}（{wd}） {time_text(start_time, end_time)}"
 
 
 def course_when(course) -> str:
