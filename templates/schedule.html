@@ -149,6 +149,28 @@
     textarea { resize: vertical; min-height: 60px; }
 
     .time-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    /* 節次勾選 */
+    .period-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .period-grid label {
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      padding: 6px 4px; border: 1px solid var(--border, #d0d7de); border-radius: 8px;
+      cursor: pointer; user-select: none; font-size: 0.8rem; line-height: 1.2;
+    }
+    .period-grid label strong { font-size: 1rem; }
+    .period-grid input { position: absolute; opacity: 0; pointer-events: none; }
+    .period-grid label:has(input:checked) { background: #dbeafe; border-color: #2563eb; color: #1d4ed8; }
+    .period-grid label:has(input:focus-visible) { outline: 2px solid #2563eb; outline-offset: 1px; }
+    /* 週日曆：節次以外的時間（下課、午休）以灰底標示 */
+    /* 以 id 提高優先順序，蓋過 FullCalendar 動態載入的樣式 */
+    #calendar .fc-timegrid-slot, #myCalendar .fc-timegrid-slot { height: 0.6rem; border-top-color: transparent; }
+    #calendar .fc-timegrid-slot.period-start, #myCalendar .fc-timegrid-slot.period-start { border-top-color: #d0d7de; }
+    #calendar .fc-timegrid-slot-lane.slot-break, #myCalendar .fc-timegrid-slot-lane.slot-break { background: #f3f4f6; }
+    #calendar .fc-timegrid-slot-label, #myCalendar .fc-timegrid-slot-label { vertical-align: top; }
+    #calendar .fc-timegrid-slot-label-frame, #myCalendar .fc-timegrid-slot-label-frame { height: 0.6rem; overflow: visible; }
+    #calendar .fc-timegrid-slot-label-cushion, #myCalendar .fc-timegrid-slot-label-cushion { padding: 0 4px; line-height: 1; }
+    /* 節次標籤不撐高格子：高度 0、內容往下溢出到同一節的格子裡 */
+    .slot-period { display: block; height: 0; overflow: visible; font-size: 0.75rem; line-height: 1.2; white-space: nowrap; }
+    .slot-period strong { font-size: 0.85rem; margin-right: 3px; }
 
     .checkbox-line {
       display: inline-flex;
@@ -277,9 +299,8 @@
     .lg-assigned { background: #2563eb; }
     .lg-pending { background: #cbd5e1; }
     .lg-unassignable { background: #e2e8f0; border: 2px dashed #ef4444; }
-    #calendar { font-size: 0.85rem; }
-    #calendar .fc-timegrid-slot { height: 1.6em; }
-    #calendar .fc-col-header-cell.is-today { background: #eff6ff; }
+    #calendar, #myCalendar { font-size: 0.85rem; }
+    #calendar .fc-col-header-cell.is-today, #myCalendar .fc-col-header-cell.is-today { background: #eff6ff; }
     .lg-conflict { background: #dc2626; }
     .fc .fc-event.ev-unassignable { border-width: 2px; border-style: dashed; }
     .fc .fc-event.ev-conflict { box-shadow: 0 0 0 2px #fecaca; }
@@ -355,6 +376,32 @@
     dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
     dialog h3 { margin: 0 0 12px; font-size: 1.1rem; }
     .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+    /* 學生選課 */
+    .enroll-filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .enroll-filters input[type="text"] { width: 240px; padding: 7px 10px; font-size: 0.88rem; }
+    .enroll-filters select { width: auto; min-width: 120px; padding: 6px 10px; font-size: 0.88rem; }
+    .enroll-summary { font-size: 0.88rem; color: var(--text-muted); margin-left: auto; }
+    .btn-drop { background-color: #f1f5f9; color: #b91c1c; border: 1px solid #fecaca; }
+    .btn-drop:hover { background-color: #fee2e2; }
+    .seat-full { color: #b91c1c; font-weight: 700; }
+    .enroll-warn { display: block; font-size: 0.8rem; color: #b45309; margin-top: 4px; }
+
+    /* 課程異動標示 */
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; margin: 4px 4px 0 0; white-space: nowrap; }
+    .tag-changed { background: #ffedd5; color: #c2410c; }
+    .tag-pending { background: #fef3c7; color: #b45309; }
+    .tag-conflict { background: #fee2e2; color: #b91c1c; }
+    .alert-list { margin: 6px 0 0; padding-left: 18px; font-size: 0.8rem; color: #9a3412; }
+    .alert-list li { margin-bottom: 2px; }
+    tr.row-alert td { background-color: #fff7ed; }
+    .notice-box { border: 1px solid #fed7aa; background: #fff7ed; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.88rem; color: #9a3412; }
+    .notice-box h4 { margin: 0 0 6px; font-size: 0.92rem; }
+    .notice-item { border-top: 1px dashed #fed7aa; padding: 8px 0 4px; }
+    .notice-item:first-of-type { border-top: none; }
+    .btn-ack { background-color: #f97316; color: #fff; }
+    .btn-ack:hover { background-color: #ea580c; }
+    .fc .fc-event.ev-changed { outline: 2px dashed #f97316; outline-offset: -2px; }
   </style>
 </head>
 <body>
@@ -389,14 +436,109 @@
 
     <!-- 分頁籤 -->
     <div class="tabs" id="tabs">
+      {% if user.role == 'user' %}
+        <button class="tab-btn" data-tab="enroll">選課</button>
+        <button class="tab-btn" data-tab="mycal">我的課表</button>
+      {% endif %}
       {% if user.role in ('teacher', 'admin') %}
         <button class="tab-btn" data-tab="courses">{% if user.role == 'admin' %}全部課程{% else %}我的課程{% endif %}</button>
       {% endif %}
-      <button class="tab-btn" data-tab="calendar">週課表</button>
+      {% if user.role in ('teacher', 'admin') %}
+        <button class="tab-btn" data-tab="calendar">週課表</button>
+      {% endif %}
       {% if user.role == 'admin' %}
         <button class="tab-btn" data-tab="conflicts">衝突清單 <span id="conflictCount" class="tab-count"></span></button>
       {% endif %}
     </div>
+
+    {% if user.role == 'user' %}
+    <!-- ================= 選課（學生） ================= -->
+    <div class="tab-panel" id="panel-enroll">
+      <section class="card">
+        <h2>
+          <span>選課</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnReloadEnroll">重新整理</button>
+        </h2>
+        <div class="enroll-filters">
+          <input type="text" id="enrollSearch" placeholder="搜尋課程名稱、老師或教室" />
+          <select id="enrollCollege"><option value="">全部學院</option></select>
+          <select id="enrollDept"><option value="">全部系所</option></select>
+          <select id="enrollTeacher"><option value="">全部老師</option></select>
+          <select id="enrollWeekday">
+            <option value="">全部星期</option>
+            <option value="1">星期一</option>
+            <option value="2">星期二</option>
+            <option value="3">星期三</option>
+            <option value="4">星期四</option>
+            <option value="5">星期五</option>
+            <option value="6">星期六</option>
+            <option value="0">星期日</option>
+          </select>
+          <select id="enrollShow">
+            <option value="">全部課程</option>
+            <option value="available">只顯示可加選</option>
+            <option value="enrolled">只顯示已選</option>
+          </select>
+          <span id="enrollSummary" class="enroll-summary"></span>
+        </div>
+        <div class="hint" style="margin: -4px 0 10px;">只有已排定教室的課程開放選課；人數上限為排定教室的容量。</div>
+        <div id="enrollNotice"></div>
+        <div id="enrollError" class="error-msg"></div>
+        <div id="enrollMsg" class="success-msg"></div>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>課程</th>
+                <th>授課老師</th>
+                <th>上課時間</th>
+                <th>教室</th>
+                <th>選課人數</th>
+                <th>選課</th>
+              </tr>
+            </thead>
+            <tbody id="enrollTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================= 我的課表（學生） ================= -->
+    <div class="tab-panel" id="panel-mycal">
+      <section class="card">
+        <div class="cal-toolbar">
+          <div class="cal-nav">
+            <button type="button" class="btn btn-ghost btn-sm" id="myCalPrev">‹ 上一週</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="myCalToday">本週</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="myCalNext">下一週 ›</button>
+            <strong id="myCalTitle" class="cal-title"></strong>
+          </div>
+        </div>
+        <div class="cal-legend">
+          <span><i class="lg lg-assigned"></i>已選課程</span>
+          <span><i class="lg lg-pending"></i>教室待排定</span>
+          <span><i class="lg lg-conflict"></i>與其他已選課程時間衝突</span>
+          <span><i class="lg" style="outline: 2px dashed #f97316; outline-offset: -2px; background: #fff;"></i>此課程已異動（時間或教室改變）</span>
+        </div>
+        <div class="hint" style="margin: -4px 0 10px;">只顯示你已選的課程，點選課程可查看詳細資訊或退選。</div>
+        <div id="myAlerts"></div>
+        <div id="myCalError" class="error-msg"></div>
+        <div id="myCalendar"></div>
+      </section>
+    </div>
+
+    <!-- 我的課表：課程詳細資訊 -->
+    <dialog id="myEventDialog">
+      <h3 id="myEvTitle"></h3>
+      <div id="myEvBody" class="ev-body"></div>
+      <div id="myEvError" class="error-msg"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ack" id="myEvAck">我知道了</button>
+        <button type="button" class="btn btn-drop" id="myEvDrop">退選</button>
+        <button type="button" class="btn btn-ghost" id="myEvClose">關閉</button>
+      </div>
+    </dialog>
+    {% endif %}
 
     {% if user.role == 'admin' %}
     <!-- ================= 衝突清單（管理員） ================= -->
@@ -413,7 +555,8 @@
     </div>
     {% endif %}
 
-    <!-- ================= 週課表 ================= -->
+    {% if user.role in ('teacher', 'admin') %}
+    <!-- ================= 週課表（教師、管理員；學生改看「我的課表」） ================= -->
     <div class="tab-panel" id="panel-calendar">
       <section class="card">
         <div class="cal-toolbar">
@@ -435,12 +578,13 @@
           <span><i class="lg lg-conflict"></i>時間衝突（教室／老師／借用重疊）</span>
         </div>
         {% if user.role == 'admin' %}
-        <div class="hint" style="margin: -4px 0 10px;">管理員可以直接拖曳課程改日期與時間，或拖曳課程下緣調整長度，放開後立即存檔。</div>
+        <div class="hint" style="margin: -4px 0 10px;">管理員可以直接拖曳課程改日期與節次，或拖曳課程下緣調整節數，放開後會自動對齊節次並立即存檔。</div>
         {% endif %}
         <div id="calError" class="error-msg"></div>
         <div id="calendar"></div>
       </section>
     </div>
+    {% endif %}
 
     <!-- 課程詳細資訊 -->
     <dialog id="eventDialog">
@@ -464,6 +608,17 @@
               <input type="text" id="fName" maxlength="100" required />
             </div>
 
+            <div class="form-group time-row">
+              <div>
+                <label class="form-label" for="fCollege">開課學院 <span class="required">*</span></label>
+                <select id="fCollege" required></select>
+              </div>
+              <div>
+                <label class="form-label" for="fDept">開課系所 <span class="required">*</span></label>
+                <select id="fDept" required></select>
+              </div>
+            </div>
+
             {% if user.role == 'admin' %}
             <div class="form-group">
               <label class="form-label" for="fTeacher">授課老師 <span class="required">*</span></label>
@@ -477,17 +632,11 @@
               <input type="date" id="fDate" required />
             </div>
 
-            <div class="form-group time-row">
-              <div>
-                <label class="form-label" for="fStart">開始時間 <span class="required">*</span></label>
-                <input type="time" id="fStart" value="09:00" min="08:00" max="22:00" step="600" required />
-              </div>
-              <div>
-                <label class="form-label" for="fEnd">結束時間 <span class="required">*</span></label>
-                <input type="time" id="fEnd" value="12:00" min="08:00" max="22:00" step="600" required />
-              </div>
+            <div class="form-group">
+              <span class="form-label">上課節次 <span class="required">*</span></span>
+              <div id="fPeriods" class="period-grid"></div>
+              <div class="hint">可勾選多個節次；不連續的節次（例如 ab 和 e）會自動拆成多門課登記。</div>
             </div>
-            <div class="hint" style="margin: -8px 0 12px;">上課時間需介於 08:00 到 22:00。</div>
 
             <div class="form-group">
               <label class="checkbox-line"><input type="checkbox" id="fRepeat" /> 每週重複上課</label>
@@ -556,6 +705,7 @@
                   <th>上課時間</th>
                   <th>教室志願</th>
                   <th>排定結果</th>
+                  <th>選課人數</th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -565,6 +715,24 @@
         </section>
       </div>
     </div>
+    {% endif %}
+
+    {% if user.role in ('teacher', 'admin') %}
+    <!-- 教師／管理員：選課學生名單 -->
+    <dialog id="rosterDialog">
+      <h3 id="rosterTitle">選課名單</h3>
+      <div id="rosterInfo" class="sub-text" style="margin-bottom: 12px;"></div>
+      <div id="rosterError" class="error-msg"></div>
+      <div class="table-wrapper" style="max-height: 50vh; overflow-y: auto;">
+        <table>
+          <thead><tr><th>#</th><th>學生</th><th>選課時間</th></tr></thead>
+          <tbody id="rosterBody"></tbody>
+        </table>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" id="rosterClose">關閉</button>
+      </div>
+    </dialog>
     {% endif %}
 
     {% if user.role == 'admin' %}
@@ -590,12 +758,41 @@
     const ME = {{ user | tojson }};
     const IS_ADMIN = ME.role === "admin";
     const CAN_EDIT = ME.role === "admin" || ME.role === "teacher";
+    const IS_STUDENT = ME.role === "user";
     const MAX_PREFS = 3;
     const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
     let ROOMS = [];
     let TEACHERS = [];
+    let DEPTS = [];        // 開課系所清單：[{ college, departments: [...] }]
     let COURSES = [];
+
+    // ---------------- 開課系所 ----------------
+    function collegeOfDept(dept) {
+      const g = DEPTS.find(x => x.departments.includes(dept));
+      return g ? g.college : "";
+    }
+
+    function fillCollegeSelect(sel, blankText) {
+      sel.innerHTML = `<option value="">${escapeHtml(blankText)}</option>` +
+        DEPTS.map(g => `<option value="${escapeHtml(g.college)}">${escapeHtml(g.college)}</option>`).join("");
+    }
+
+    // 選了學院就只列該學院的系所；沒選學院時依學院分組列出全部系所
+    function fillDeptSelect(sel, college, blankText, extra = "") {
+      const groups = college ? DEPTS.filter(g => g.college === college) : DEPTS;
+      const opt = d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`;
+      sel.innerHTML = `<option value="">${escapeHtml(blankText)}</option>` + extra +
+        (college
+          ? groups.flatMap(g => g.departments).map(opt).join("")
+          : groups.map(g => `<optgroup label="${escapeHtml(g.college)}">${g.departments.map(opt).join("")}</optgroup>`).join(""));
+    }
+
+    function renderDept(c) {
+      return c.department
+        ? `<span class="sub-text">${escapeHtml(c.college || collegeOfDept(c.department))}・${escapeHtml(c.department)}</span>`
+        : `<span class="sub-text">系所未設定</span>`;
+    }
     let editingId = null;
 
     const $ = id => document.getElementById(id);
@@ -631,6 +828,68 @@
     const hm = t => (t || "").slice(0, 5);
     const weekdayOf = dateStr => WEEKDAYS[new Date(dateStr + "T00:00:00").getDay()];
 
+    // ---------------- 節次（與後端 PERIODS 相同） ----------------
+    const PERIODS = [
+      ["x", "06:10", "07:00"], ["y", "07:10", "08:00"], ["a", "08:10", "09:00"], ["b", "09:10", "10:00"],
+      ["c", "10:10", "11:00"], ["d", "11:10", "12:00"], ["z", "12:10", "13:00"], ["e", "13:30", "14:20"],
+      ["f", "14:30", "15:20"], ["g", "15:30", "16:20"], ["h", "16:30", "17:20"], ["i", "17:30", "18:20"],
+      ["j", "18:30", "19:20"], ["k", "19:30", "20:20"], ["l", "20:30", "21:20"], ["m", "21:30", "22:20"]
+    ].map(([code, start, end]) => ({ code, start, end }));
+    const toMin = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+    const fromMin = m => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+
+    // 時間剛好對齊節次 → [第一節, 最後一節] 的索引；否則 null
+    function periodRange(start, end) {
+      const s = PERIODS.findIndex(p => p.start === hm(start));
+      const e = PERIODS.findIndex(p => p.end === hm(end));
+      return s >= 0 && e >= s ? [s, e] : null;
+    }
+    function periodCodes(start, end) {
+      const r = periodRange(start, end);
+      return r ? PERIODS.slice(r[0], r[1] + 1).map(p => p.code).join("") : "";
+    }
+    // 例如「efg（13:30–16:20）」；沒對齊節次時只顯示時間
+    function timeText(start, end) {
+      const codes = periodCodes(start, end);
+      const t = `${hm(start)}–${hm(end)}`;
+      return codes ? `${codes}（${t}）` : t;
+    }
+    // 週課表與我的課表共用：06:10–22:20，每 10 分鐘一格；節次開始處標上代碼，下課與午休以灰底標示
+    const PERIOD_START_MIN = new Map(PERIODS.map(p => [toMin(p.start), p]));
+    const inPeriod = m => PERIODS.some(p => toMin(p.start) <= m && m < toMin(p.end));
+    const slotMin = d => d.getHours() * 60 + d.getMinutes();
+    const PERIOD_CAL_OPTIONS = {
+      initialView: "timeGridWeek",
+      headerToolbar: false,
+      firstDay: 1,
+      allDaySlot: false,
+      slotMinTime: `${PERIODS[0].start}:00`,
+      slotMaxTime: `${PERIODS[PERIODS.length - 1].end}:00`,
+      slotDuration: "00:10:00",
+      slotLabelInterval: "00:10:00",
+      height: "auto",
+      nowIndicator: true,
+      slotLabelContent: arg => {
+        const p = PERIOD_START_MIN.get(slotMin(arg.date));
+        return p ? { html: `<span class="slot-period"><strong>${p.code}</strong>${p.start}</span>` } : { html: "" };
+      },
+      slotLabelClassNames: arg => PERIOD_START_MIN.has(slotMin(arg.date)) ? ["period-start"] : [],
+      slotLaneClassNames: arg => {
+        const m = slotMin(arg.date);
+        return [...(PERIOD_START_MIN.has(m) ? ["period-start"] : []), ...(inPeriod(m) ? [] : ["slot-break"])];
+      }
+    };
+
+    // 拖曳後對齊節次：開始時間 → 最近的節次開始；結束時間 → 最近的節次結束（至少一節）
+    function snapToPeriods(startMin, endMin, keepCount) {
+      const near = (key, m) => PERIODS.reduce((best, p, i) =>
+        Math.abs(toMin(p[key]) - m) < Math.abs(toMin(PERIODS[best][key]) - m) ? i : best, 0);
+      const s = near("start", startMin);
+      let e = keepCount ? s + keepCount - 1 : Math.max(near("end", endMin), s);
+      if (e >= PERIODS.length) return null;   // 拖到最後幾節後面，放不下
+      return [PERIODS[s].start, PERIODS[e].end];
+    }
+
     function roomLabel(r) {
       return `${r.room_code} — ${r.room_name ?? r.name}`;
     }
@@ -647,13 +906,19 @@
         loadCourses();
       } else if (name === "conflicts") {
         loadConflicts();
+      } else if (name === "enroll" && IS_STUDENT) {
+        loadEnrollCourses();
+      } else if (name === "mycal" && IS_STUDENT) {
+        if (!myCalendar) initMyCalendar();
+        else { myCalendar.updateSize(); myCalendar.refetchEvents(); }
+        loadMyAlerts();
       }
     }
     document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
     // ---------------- 顯示格式 ----------------
     function renderWhen(c) {
-      const time = `${hm(c.start_time)}–${hm(c.end_time)}`;
+      const time = `${timeText(c.start_time, c.end_time)}`;
       if (c.repeat_weekly) {
         return `<div><strong>每週${weekdayOf(c.course_date)}</strong> ${escapeHtml(time)}</div>
                 <span class="sub-text">${escapeHtml(c.course_date)} ～ ${escapeHtml(c.repeat_until)}</span>`;
@@ -693,7 +958,7 @@
       try {
         COURSES = await api(`/api/schedule/courses?${params}`);
       } catch (err) {
-        $("courseTableBody").innerHTML = `<tr><td colspan="6"><div class="error-msg">${escapeHtml(err.message)}</div></td></tr>`;
+        $("courseTableBody").innerHTML = `<tr><td colspan="${IS_ADMIN ? 7 : 6}"><div class="error-msg">${escapeHtml(err.message)}</div></td></tr>`;
         return;
       }
       renderCourses();
@@ -702,7 +967,7 @@
     function renderCourses() {
       const status = $("listStatus").value;
       const rows = COURSES.filter(c => !status || c.status === status);
-      const cols = IS_ADMIN ? 6 : 5;
+      const cols = IS_ADMIN ? 7 : 6;
       if (!rows.length) {
         $("courseTableBody").innerHTML = `<tr><td colspan="${cols}"><div class="empty-state">目前沒有課程</div></td></tr>`;
         return;
@@ -721,12 +986,14 @@
           <tr class="${editingId === id ? "editing" : ""}">
             <td>
               <strong>${escapeHtml(c.course_name)}</strong>
+              ${renderDept(c)}
               ${c.note ? `<span class="sub-text">備註：${escapeHtml(c.note)}</span>` : ""}
             </td>
             ${IS_ADMIN ? `<td>${escapeHtml(c.teacher_name)}</td>` : ""}
             <td>${renderWhen(c)}</td>
             <td>${renderPrefs(c)}</td>
             <td>${renderResult(c)}</td>
+            <td style="white-space: nowrap;">${renderSeats(c)}</td>
             <td style="white-space: nowrap;">${actions || `<span class="sub-text">—</span>`}</td>
           </tr>`;
       }).join("");
@@ -740,7 +1007,51 @@
       if (btn.dataset.act === "edit") startEdit(course);
       else if (btn.dataset.act === "delete") deleteCourse(course);
       else if (btn.dataset.act === "assign") openAssign(course);
+      else if (btn.dataset.act === "roster") openRoster(course);
     });
+
+    // ---------------- 教師／管理員：選課人數與名單 ----------------
+    // 人數上限 = 排定教室的容量；尚未排定教室時沒有上限可顯示
+    function renderSeats(c) {
+      const count = Number(c.enrolled_count || 0);
+      let cap = "", over = false;
+      if (c.status === "assigned") {
+        cap = c.assigned_room_capacity == null ? " / 不限" : ` / ${Number(c.assigned_room_capacity)}`;
+        over = c.assigned_room_capacity != null && count > c.assigned_room_capacity;
+      }
+      return `<span class="${over ? "seat-full" : ""}">${count}${cap} 人</span>` +
+        (over ? `<span class="sub-text seat-full">超過教室容量</span>` : "") +
+        (c.status !== "assigned" && count ? `<span class="sub-text">教室待排定</span>` : "") +
+        `<div><button class="btn btn-sm btn-ghost" data-act="roster" data-id="${Number(c.id)}">名單</button></div>`;
+    }
+
+    function formatDateTime(value) {
+      const d = new Date(value);
+      if (isNaN(d)) return value || "";
+      return `${localDateStr(d)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    }
+
+    async function openRoster(c) {
+      $("rosterTitle").textContent = `選課名單：${c.course_name}`;
+      $("rosterInfo").textContent = "載入中…";
+      $("rosterError").textContent = "";
+      $("rosterBody").innerHTML = "";
+      $("rosterDialog").showModal();
+      try {
+        const r = await api(`/api/schedule/courses/${Number(c.id)}/enrollments`);
+        const seats = c.status !== "assigned"
+          ? `${Number(r.enrolled_count)} 人（教室待排定）`
+          : `${Number(r.enrolled_count)} / ${r.room_capacity == null ? "不限" : Number(r.room_capacity)}`;
+        $("rosterInfo").textContent = `授課老師：${c.teacher_name}　選課人數：${seats}`;
+        $("rosterBody").innerHTML = r.students.length
+          ? r.students.map((s, i) => `
+              <tr><td>${i + 1}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(formatDateTime(s.created_at))}</td></tr>`).join("")
+          : `<tr><td colspan="3"><div class="empty-state">目前還沒有學生選這門課</div></td></tr>`;
+      } catch (err) {
+        $("rosterInfo").textContent = "";
+        $("rosterError").textContent = err.message;
+      }
+    }
 
     function flashList(msg) {
       $("listMsg").textContent = msg;
@@ -766,12 +1077,25 @@
         ROOMS.map(r => `<option value="${Number(r.id)}">${escapeHtml(roomLabel(r))}</option>`).join("");
     }
 
+    function buildPeriodChecks() {
+      $("fPeriods").innerHTML = PERIODS.map(p => `
+        <label title="${p.start}–${p.end}">
+          <input type="checkbox" value="${p.code}" />
+          <strong>${p.code}</strong><span>${p.start}–${p.end}</span>
+        </label>`).join("");
+    }
+
+    function setPeriodChecks(codes) {
+      document.querySelectorAll("#fPeriods input").forEach(x => { x.checked = codes.includes(x.value); });
+    }
+
     function resetForm() {
       editingId = null;
       $("courseForm").reset();
       $("fDate").value = localDateStr(new Date());
-      $("fStart").value = "09:00";
-      $("fEnd").value = "12:00";
+      setPeriodChecks([]);
+      $("fCollege").value = "";
+      fillDeptSelect($("fDept"), "", "請選擇系所");
       $("repeatBox").style.display = "none";
       $("formTitle").textContent = "登記新課程";
       $("btnSubmit").textContent = "送出課程登記";
@@ -784,9 +1108,13 @@
       editingId = c.id;
       $("fName").value = c.course_name;
       if (IS_ADMIN) $("fTeacher").value = String(c.teacher_id);
+      // 舊課程沒有系所 → 留空，存檔前必須選
+      const college = c.department ? (c.college || collegeOfDept(c.department)) : "";
+      $("fCollege").value = college;
+      fillDeptSelect($("fDept"), college, "請選擇系所");
+      $("fDept").value = c.department || "";
       $("fDate").value = c.course_date;
-      $("fStart").value = hm(c.start_time);
-      $("fEnd").value = hm(c.end_time);
+      setPeriodChecks(periodCodes(c.start_time, c.end_time).split(""));
       $("fRepeat").checked = !!c.repeat_weekly;
       $("fUntil").value = c.repeat_until || "";
       $("repeatBox").style.display = c.repeat_weekly ? "block" : "none";
@@ -814,20 +1142,21 @@
       }
       if (!$("fPref1").value) throw new Error("第一志願為必填");
       if (new Set(prefs).size !== prefs.length) throw new Error("同一門課的教室志願不可重複");
-      const start = $("fStart").value, end = $("fEnd").value;
-      if (start && end && end <= start) throw new Error("結束時間要晚於開始時間");
+      const periods = [...document.querySelectorAll('#fPeriods input:checked')].map(x => x.value);
+      if (!periods.length) throw new Error("請至少勾選一個上課節次");
       const repeat = $("fRepeat").checked;
       const body = {
         course_name: $("fName").value.trim(),
         course_date: $("fDate").value || null,
-        start_time: start || null,
-        end_time: end || null,
+        periods,
         repeat_weekly: repeat,
         repeat_until: repeat ? ($("fUntil").value || null) : null,
         preferences: prefs,
+        department: $("fDept").value || null,
         note: $("fNote").value.trim() || null
       };
       if (!body.course_name) throw new Error("課程名稱不可空白");
+      if (!body.department) throw new Error("請選擇開課系所");
       if (IS_ADMIN) body.teacher_id = $("fTeacher").value ? Number($("fTeacher").value) : null;
       return body;
     }
@@ -848,13 +1177,14 @@
         if (editingId) {
           const result = await api(`/api/schedule/courses/${editingId}`, { method: "PUT", body: JSON.stringify(body) });
           resetForm();
-          $("formSuccess").textContent = result.reset
+          $("formSuccess").textContent = (result.reset
             ? "課程已修改。因日期、時間或志願有變更，排定結果已清空，回到「待排定」。"
-            : "課程已修改。";
+            : "課程已修改。") + (result.split_message ? `（${result.split_message}）` : "");
         } else {
-          await api("/api/schedule/courses", { method: "POST", body: JSON.stringify(body) });
+          const result = await api("/api/schedule/courses", { method: "POST", body: JSON.stringify(body) });
           resetForm();
-          $("formSuccess").textContent = "課程已登記！目前狀態為「待排定」，請等待管理員排定教室。";
+          $("formSuccess").textContent = "課程已登記！目前狀態為「待排定」，請等待管理員排定教室。" +
+            (result.split_message ? `（${result.split_message}）` : "");
         }
         await afterChange();
       } catch (err) {
@@ -992,12 +1322,20 @@
         return;
       }
       const dayDelta = dayIndex(newStart) - dayIndex(oldStart);
-      const startTime = timeOf(newStart);
-      const endTime = timeOf(newEnd);
+      // 對齊節次：整個拖曳時保留原本的節數；拉長／縮短時結束時間對齊最近的節次結束
+      const isResize = !("delta" in info);
+      const r = periodRange(c.start_time, c.end_time);
+      const snapped = snapToPeriods(slotMin(newStart), slotMin(newEnd), isResize || !r ? null : r[1] - r[0] + 1);
+      if (!snapped) {
+        alert("放不下：課程會超過最後一節（m 22:20）");
+        info.revert();
+        return;
+      }
+      const [startTime, endTime] = snapped;
 
       if (c.repeat_weekly) {
-        const from = `每週${weekdayOf(c.course_date)} ${hm(c.start_time)}–${hm(c.end_time)}`;
-        const to = `每週${WEEKDAYS[newStart.getDay()]} ${startTime}–${endTime}`;
+        const from = `每週${weekdayOf(c.course_date)} ${timeText(c.start_time, c.end_time)}`;
+        const to = `每週${WEEKDAYS[newStart.getDay()]} ${timeText(startTime, endTime)}`;
         if (!confirm(`「${c.course_name}」是每週重複的課程，整個系列都會一起調整：\n${from} → ${to}\n確定要修改嗎？`)) {
           info.revert();
           return;
@@ -1036,7 +1374,7 @@
       const ev = arg.event.extendedProps;
       return {
         html: `<div class="ev-inner" title="${escapeHtml(ev.course.course_name)}">
-                 <div class="ev-time">${escapeHtml(arg.timeText)}</div>
+                 <div class="ev-time">${escapeHtml(timeText(ev.course.start_time, ev.course.end_time))}</div>
                  <div class="ev-name">${escapeHtml(ev.course.course_name)}</div>
                  <div class="ev-room">${escapeHtml(roomText(ev))}</div>
                  <div class="ev-teacher">${escapeHtml(ev.course.teacher_name)}</div>
@@ -1057,8 +1395,8 @@
       const c = ev.course;
       const row = (label, value) => `<div><span class="row-label">${label}</span>${value}</div>`;
       const when = c.repeat_weekly
-        ? `每週${weekdayOf(c.course_date)} ${hm(c.start_time)}–${hm(c.end_time)}（${escapeHtml(c.course_date)} ～ ${escapeHtml(c.repeat_until)}）`
-        : `${escapeHtml(c.course_date)}（${weekdayOf(c.course_date)}）${hm(c.start_time)}–${hm(c.end_time)}`;
+        ? `每週${weekdayOf(c.course_date)} ${timeText(c.start_time, c.end_time)}（${escapeHtml(c.course_date)} ～ ${escapeHtml(c.repeat_until)}）`
+        : `${escapeHtml(c.course_date)}（${weekdayOf(c.course_date)}）${timeText(c.start_time, c.end_time)}`;
       const prefs = c.preferences.length
         ? c.preferences.map(p => `${Number(p.rank)}. ${escapeHtml(p.room_code)}`).join("、")
         : "（無）";
@@ -1079,16 +1417,7 @@
         return;
       }
       calendar = new FullCalendar.Calendar($("calendar"), {
-        initialView: "timeGridWeek",
-        headerToolbar: false,
-        firstDay: 1,
-        allDaySlot: false,
-        slotMinTime: "08:00:00",
-        slotMaxTime: "22:00:00",
-        slotDuration: "00:30:00",
-        height: "auto",
-        nowIndicator: true,
-        slotLabelFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+        ...PERIOD_CAL_OPTIONS,
         eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
         dayHeaderContent: arg => `${arg.date.getMonth() + 1}/${arg.date.getDate()}（${WEEKDAYS[arg.date.getDay()]}）`,
         events: fetchEvents,
@@ -1210,6 +1539,395 @@
       loadConflicts();   // 先載入一次，讓分頁籤顯示衝突數量
     }
 
+    // ---------------- 學生：選課 ----------------
+    let ENROLL_COURSES = [];
+
+    // keepMessage：加選／退選後重新載入時，保留剛剛的成功或錯誤訊息
+    async function loadEnrollCourses(keepMessage = false) {
+      if (keepMessage !== true) $("enrollError").textContent = "";
+      try {
+        ENROLL_COURSES = await api("/api/schedule/enroll/courses");
+      } catch (err) {
+        $("enrollError").textContent = err.message;
+        ENROLL_COURSES = [];
+      }
+      fillEnrollTeachers();
+      renderEnrollCourses();
+    }
+
+    // 老師篩選清單：依目前清單中出現的老師產生，保留原本的選擇
+    function fillEnrollTeachers() {
+      const sel = $("enrollTeacher");
+      const current = sel.value;
+      const teachers = new Map();
+      ENROLL_COURSES.forEach(c => teachers.set(c.teacher_id, c.teacher_name));
+      sel.innerHTML = `<option value="">全部老師</option>` +
+        [...teachers].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "zh-Hant"))
+          .map(([id, name]) => `<option value="${Number(id)}">${escapeHtml(name)}</option>`).join("");
+      if ([...teachers.keys()].some(id => String(id) === current)) sel.value = current;
+    }
+
+    function enrollRoomText(c) {
+      if (c.status !== "assigned") return `<span class="status-badge status-pending">教室待排定</span>`;
+      return `<strong>${escapeHtml(c.assigned_room_code)}</strong>
+              <span class="sub-text">${escapeHtml(c.assigned_room_name || "")}</span>`;
+    }
+
+    function enrollSeatText(c) {
+      const cap = c.room_capacity == null ? "不限" : Number(c.room_capacity);
+      const full = c.is_full && !c.is_enrolled;
+      return `<span class="${full ? "seat-full" : ""}">${Number(c.enrolled_count)} / ${cap}</span>` +
+             (full ? `<span class="sub-text seat-full">已額滿</span>` : "");
+    }
+
+    // 已選課程是否需要提醒學生（已異動、教室待排定、時間衝突）
+    function hasAlert(c) {
+      return c.is_enrolled && (c.changed || c.room_pending || c.conflicts.length > 0);
+    }
+
+    function enrollTags(c) {
+      if (!c.is_enrolled) return "";
+      let tags = "";
+      if (c.changed) tags += `<span class="tag tag-changed">此課程已異動</span>`;
+      if (c.room_pending) tags += `<span class="tag tag-pending">教室待排定</span>`;
+      if (c.conflicts.length) tags += `<span class="tag tag-conflict">時間衝突</span>`;
+      return tags ? `<div>${tags}</div>` : "";
+    }
+
+    function alertList(c) {
+      if (!c.alerts || !c.alerts.length) return "";
+      return `<ul class="alert-list">${c.alerts.map(a => `<li>${escapeHtml(a)}</li>`).join("")}</ul>`;
+    }
+
+    // 「我知道了」：把異動標示清除（課程時間與教室不會改變，也不會退選）
+    async function ackCourse(c) {
+      await api(`/api/schedule/enrollments/${Number(c.id)}/ack`, { method: "POST" });
+    }
+
+    function enrollActionCell(c) {
+      const id = Number(c.id);
+      if (c.is_enrolled) {
+        return `<span class="status-badge status-assigned">已選</span>
+                <div style="margin-top: 6px;">
+                  ${c.changed ? `<button class="btn btn-sm btn-ack" data-act="ack" data-id="${id}">我知道了</button>` : ""}
+                  <button class="btn btn-sm btn-drop" data-act="drop" data-id="${id}">退選</button>
+                </div>`;
+      }
+      if (c.is_full) {
+        return `<button class="btn btn-sm btn-primary" disabled>額滿</button>`;
+      }
+      // 與已選課程衝突時仍可按，由後端回覆詳細的衝突說明
+      const warn = c.conflicts.length
+        ? `<span class="enroll-warn">⚠ 與已選的「${escapeHtml(c.conflicts.map(x => x.course_name).join("」、「"))}」時間衝突</span>`
+        : "";
+      return `<button class="btn btn-sm btn-primary" data-act="enroll" data-id="${id}">加選</button>${warn}`;
+    }
+
+    function renderEnrollCourses() {
+      const keyword = $("enrollSearch").value.trim().toLowerCase();
+      const college = $("enrollCollege").value;
+      const dept = $("enrollDept").value;
+      const teacher = $("enrollTeacher").value;
+      const weekday = $("enrollWeekday").value;
+      const show = $("enrollShow").value;
+      const rows = ENROLL_COURSES.filter(c => {
+        if (keyword) {
+          const text = [c.course_name, c.teacher_name, c.assigned_room_code, c.assigned_room_name, c.department]
+            .join(" ").toLowerCase();
+          if (!text.includes(keyword)) return false;
+        }
+        if (dept) {
+          if (c.department !== dept) return false;
+        } else if (college && c.college !== college) {
+          return false;
+        }
+        if (teacher && String(c.teacher_id) !== teacher) return false;
+        if (weekday !== "" && String(new Date(c.course_date + "T00:00:00").getDay()) !== weekday) return false;
+        if (show === "available" && !c.can_enroll) return false;
+        if (show === "enrolled" && !c.is_enrolled) return false;
+        return true;
+      });
+
+      const enrolledCount = ENROLL_COURSES.filter(c => c.is_enrolled).length;
+      $("enrollSummary").textContent = `已選 ${enrolledCount} 門課・共列出 ${rows.length} 門`;
+
+      if (!rows.length) {
+        $("enrollTableBody").innerHTML = `<tr><td colspan="6"><div class="empty-state">${
+          ENROLL_COURSES.length ? "沒有符合條件的課程" : "目前沒有開放選課的課程"}</div></td></tr>`;
+        return;
+      }
+      const alertCount = ENROLL_COURSES.filter(hasAlert).length;
+      $("enrollNotice").innerHTML = alertCount
+        ? `<div class="notice-box">⚠ 你有 <strong>${alertCount}</strong> 門已選課程有異動、教室待排定或時間衝突（已用橘色底標示），請確認是否需要退選。</div>`
+        : "";
+
+      $("enrollTableBody").innerHTML = rows.map(c => `
+        <tr class="${hasAlert(c) ? "row-alert" : ""}">
+          <td><strong>${escapeHtml(c.course_name)}</strong>${renderDept(c)}${enrollTags(c)}${alertList(c)}</td>
+          <td>${escapeHtml(c.teacher_name)}</td>
+          <td>${renderWhen(c)}</td>
+          <td>${enrollRoomText(c)}</td>
+          <td style="white-space: nowrap;">${enrollSeatText(c)}</td>
+          <td>${enrollActionCell(c)}</td>
+        </tr>`).join("");
+    }
+
+    function flashEnroll(msg) {
+      $("enrollError").textContent = "";
+      $("enrollMsg").textContent = msg;
+      clearTimeout(flashEnroll.t);
+      flashEnroll.t = setTimeout(() => ($("enrollMsg").textContent = ""), 5000);
+    }
+
+    async function enrollCourse(c, btn) {
+      btn.disabled = true;
+      $("enrollMsg").textContent = "";
+      try {
+        await api("/api/schedule/enrollments", { method: "POST", body: JSON.stringify({ course_id: Number(c.id) }) });
+        flashEnroll(`已加選「${c.course_name}」`);
+      } catch (err) {
+        $("enrollError").textContent = err.message;
+      }
+      await loadEnrollCourses(true);   // 不論成功與否都重新載入，人數與額滿狀態可能已被其他人改變
+    }
+
+    async function dropCourse(c, btn) {
+      if (!confirm(`確定要退選「${c.course_name}」嗎？`)) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/schedule/enrollments/${Number(c.id)}`, { method: "DELETE" });
+        flashEnroll(`已退選「${c.course_name}」`);
+      } catch (err) {
+        $("enrollError").textContent = err.message;
+      }
+      await loadEnrollCourses(true);
+    }
+
+    async function ackFromEnroll(c, btn) {
+      btn.disabled = true;
+      try {
+        await ackCourse(c);
+        flashEnroll(`已確認「${c.course_name}」的異動`);
+      } catch (err) {
+        $("enrollError").textContent = err.message;
+      }
+      await loadEnrollCourses(true);
+    }
+
+    function setupEnroll() {
+      fillCollegeSelect($("enrollCollege"), "全部學院");
+      fillDeptSelect($("enrollDept"), "", "全部系所");
+      $("enrollCollege").addEventListener("change", () => {
+        fillDeptSelect($("enrollDept"), $("enrollCollege").value, "全部系所");
+        renderEnrollCourses();
+      });
+      $("enrollSearch").addEventListener("input", renderEnrollCourses);
+      ["enrollDept", "enrollTeacher", "enrollWeekday", "enrollShow"].forEach(id => $(id).addEventListener("change", renderEnrollCourses));
+      $("btnReloadEnroll").addEventListener("click", loadEnrollCourses);
+      $("enrollTableBody").addEventListener("click", e => {
+        const btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        const c = ENROLL_COURSES.find(x => x.id === Number(btn.dataset.id));
+        if (!c) return;
+        if (btn.dataset.act === "enroll") enrollCourse(c, btn);
+        else if (btn.dataset.act === "drop") dropCourse(c, btn);
+        else if (btn.dataset.act === "ack") ackFromEnroll(c, btn);
+      });
+    }
+
+    // ---------------- 學生：我的課表 ----------------
+    let myCalendar = null;
+    let myEvCourse = null;
+
+    function myRoomText(c) {
+      return c.status === "assigned" ? `教室：${c.assigned_room_code}` : "教室待排定";
+    }
+
+    function toMyFcEvent(ev) {
+      const c = ev.course;
+      const color = ev.conflict ? EVENT_COLORS.conflict
+        : (c.status === "assigned" ? EVENT_COLORS.assigned : EVENT_COLORS.pending);
+      return {
+        id: ev.id,
+        start: ev.start,
+        end: ev.end,
+        backgroundColor: color.bg,
+        borderColor: color.border,
+        textColor: color.text,
+        classNames: [...(ev.conflict ? ["ev-conflict"] : []), ...(c.changed ? ["ev-changed"] : [])],
+        extendedProps: ev
+      };
+    }
+
+    function fetchMyEvents(info, success, failure) {
+      const params = new URLSearchParams({ start: localDateStr(info.start), end: localDateStr(info.end) });
+      $("myCalError").textContent = "";
+      api(`/api/schedule/my-events?${params}`)
+        .then(list => success(list.map(toMyFcEvent)))
+        .catch(err => { $("myCalError").textContent = err.message; failure(err); });
+    }
+
+    function renderMyEventContent(arg) {
+      const ev = arg.event.extendedProps;
+      const c = ev.course;
+      return {
+        html: `<div class="ev-inner" title="${escapeHtml(c.course_name)}">
+                 <div class="ev-time">${escapeHtml(timeText(c.start_time, c.end_time))}</div>
+                 <div class="ev-name">${escapeHtml(c.course_name)}</div>
+                 <div class="ev-room">${escapeHtml(myRoomText(c))}</div>
+                 <div class="ev-teacher">${escapeHtml(c.teacher_name)}</div>
+                 ${c.changed ? `<div class="ev-warn">⚠ 此課程已異動</div>` : ""}
+                 ${ev.conflict ? `<div class="ev-warn">⚠ ${escapeHtml(ev.conflict_reasons.join("、"))}</div>` : ""}
+               </div>`
+      };
+    }
+
+    function showMyEventDetail(fcEvent) {
+      const ev = fcEvent.extendedProps;
+      const c = ev.course;
+      myEvCourse = c;
+      const row = (label, value) => `<div><span class="row-label">${label}</span>${value}</div>`;
+      const when = c.repeat_weekly
+        ? `每週${weekdayOf(c.course_date)} ${timeText(c.start_time, c.end_time)}（${c.course_date} ～ ${c.repeat_until}）`
+        : `${c.course_date}（${weekdayOf(c.course_date)}）${timeText(c.start_time, c.end_time)}`;
+      const room = c.status === "assigned"
+        ? `${escapeHtml(c.assigned_room_code)}${c.assigned_room_name ? `（${escapeHtml(c.assigned_room_name)}）` : ""}`
+        : `<span class="status-badge status-pending">教室待排定</span>`;
+      const cap = c.room_capacity == null ? "不限" : Number(c.room_capacity);
+      $("myEvTitle").textContent = c.course_name;
+      $("myEvBody").innerHTML =
+        row("授課老師", escapeHtml(c.teacher_name)) +
+        row("上課時間", escapeHtml(when)) +
+        row("上課教室", room) +
+        row("選課人數", `${Number(c.enrolled_count)} / ${cap}`) +
+        (ev.conflict ? row("衝突", `<span class="warn">${escapeHtml(ev.conflict_reasons.join("、"))}（${escapeHtml(localDateStr(fcEvent.start))} 這次上課）</span>`) : "") +
+        (c.alerts.length ? row("注意", `${enrollTags(c)}${alertList(c)}`) : "");
+      $("myEvError").textContent = "";
+      $("myEvDrop").disabled = false;
+      $("myEvAck").disabled = false;
+      $("myEvAck").style.display = c.changed ? "" : "none";
+      $("myEventDialog").showModal();
+    }
+
+    async function dropFromMyCalendar() {
+      const c = myEvCourse;
+      if (!c || !confirm(`確定要退選「${c.course_name}」嗎？`)) return;
+      $("myEvDrop").disabled = true;
+      try {
+        await api(`/api/schedule/enrollments/${Number(c.id)}`, { method: "DELETE" });
+        $("myEventDialog").close();
+        refreshMyCalendar();
+      } catch (err) {
+        $("myEvError").textContent = err.message;
+        $("myEvDrop").disabled = false;
+      }
+    }
+
+    async function ackFromMyCalendar() {
+      const c = myEvCourse;
+      if (!c) return;
+      $("myEvAck").disabled = true;
+      try {
+        await ackCourse(c);
+        $("myEventDialog").close();
+        refreshMyCalendar();
+      } catch (err) {
+        $("myEvError").textContent = err.message;
+        $("myEvAck").disabled = false;
+      }
+    }
+
+    // 日曆上方：列出有異動／待排定／衝突的已選課程，讓學生決定要不要退選
+    let MY_ALERT_COURSES = [];
+
+    async function loadMyAlerts() {
+      let mine;
+      try {
+        mine = await api("/api/schedule/enrollments/mine");
+      } catch (err) {
+        $("myAlerts").innerHTML = "";
+        $("myCalError").textContent = err.message;
+        return;
+      }
+      MY_ALERT_COURSES = mine.filter(hasAlert);
+      if (!MY_ALERT_COURSES.length) {
+        $("myAlerts").innerHTML = "";
+        return;
+      }
+      $("myAlerts").innerHTML = `
+        <div class="notice-box">
+          <h4>⚠ 以下 ${MY_ALERT_COURSES.length} 門已選課程有異動，請確認是否需要退選</h4>
+          ${MY_ALERT_COURSES.map(c => `
+            <div class="notice-item">
+              <strong>${escapeHtml(c.course_name)}</strong>（${escapeHtml(c.teacher_name)}）${enrollTags(c)}
+              ${alertList(c)}
+              <div style="margin-top: 4px;">
+                ${c.changed ? `<button class="btn btn-sm btn-ack" data-act="ack" data-id="${Number(c.id)}">我知道了</button>` : ""}
+                <button class="btn btn-sm btn-drop" data-act="drop" data-id="${Number(c.id)}">退選</button>
+              </div>
+            </div>`).join("")}
+        </div>`;
+    }
+
+    function refreshMyCalendar() {
+      if (myCalendar) myCalendar.refetchEvents();
+      loadMyAlerts();
+    }
+
+    async function onMyAlertClick(e) {
+      const btn = e.target.closest("button[data-act]");
+      if (!btn) return;
+      const c = MY_ALERT_COURSES.find(x => x.id === Number(btn.dataset.id));
+      if (!c) return;
+      $("myCalError").textContent = "";
+      try {
+        if (btn.dataset.act === "ack") {
+          btn.disabled = true;
+          await ackCourse(c);
+        } else if (btn.dataset.act === "drop") {
+          if (!confirm(`確定要退選「${c.course_name}」嗎？`)) return;
+          btn.disabled = true;
+          await api(`/api/schedule/enrollments/${Number(c.id)}`, { method: "DELETE" });
+        }
+      } catch (err) {
+        $("myCalError").textContent = err.message;
+      }
+      refreshMyCalendar();
+    }
+
+    function initMyCalendar() {
+      if (typeof FullCalendar === "undefined") {
+        $("myCalError").textContent = "無法載入日曆元件（FullCalendar），請確認網路連線後重新整理頁面。";
+        return;
+      }
+      // 與週課表相同的設定，但不能拖曳
+      myCalendar = new FullCalendar.Calendar($("myCalendar"), {
+        ...PERIOD_CAL_OPTIONS,
+        eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
+        dayHeaderContent: arg => `${arg.date.getMonth() + 1}/${arg.date.getDate()}（${WEEKDAYS[arg.date.getDay()]}）`,
+        events: fetchMyEvents,
+        eventContent: renderMyEventContent,
+        editable: false,
+        eventClick: info => showMyEventDetail(info.event),
+        datesSet: info => {
+          const s = info.start;
+          const e = new Date(info.end.getTime() - 86400000);
+          $("myCalTitle").textContent = `${s.getFullYear()}/${s.getMonth() + 1}/${s.getDate()} – ${e.getMonth() + 1}/${e.getDate()}`;
+        }
+      });
+      myCalendar.render();
+    }
+
+    function setupMyCalendar() {
+      $("myCalPrev").addEventListener("click", () => myCalendar && myCalendar.prev());
+      $("myCalNext").addEventListener("click", () => myCalendar && myCalendar.next());
+      $("myCalToday").addEventListener("click", () => myCalendar && myCalendar.today());
+      $("myEvClose").addEventListener("click", () => $("myEventDialog").close());
+      $("myEvDrop").addEventListener("click", dropFromMyCalendar);
+      $("myEvAck").addEventListener("click", ackFromMyCalendar);
+      $("myAlerts").addEventListener("click", onMyAlertClick);
+    }
+
     // 課程有變動後，重新載入清單與衝突數量
     async function afterChange() {
       await loadCourses();
@@ -1219,18 +1937,35 @@
     // ---------------- 初始化 ----------------
     async function init() {
       try {
-        [ROOMS, TEACHERS] = await Promise.all([api("/api/schedule/rooms"), api("/api/schedule/teachers")]);
+        [ROOMS, TEACHERS, DEPTS] = await Promise.all([
+          api("/api/schedule/rooms"), api("/api/schedule/teachers"), api("/api/schedule/departments")
+        ]);
       } catch (err) {
-        $("calError").textContent = err.message;
+        if ($("calError")) $("calError").textContent = err.message;
         if ($("formError")) $("formError").textContent = err.message;
+        if ($("enrollError")) $("enrollError").textContent = err.message;
       }
-      setupCalendarControls();
+      if (!IS_STUDENT) setupCalendarControls();
       if (CAN_EDIT) setupCourseForm();
       if (IS_ADMIN) setupConflicts();
+      if (IS_STUDENT) { setupEnroll(); setupMyCalendar(); }
       showTab(document.querySelector(".tab-btn").dataset.tab);
     }
 
     function setupCourseForm() {
+      buildPeriodChecks();
+      fillCollegeSelect($("fCollege"), "請選擇學院");
+      fillDeptSelect($("fDept"), "", "請選擇系所");
+      $("fCollege").addEventListener("change", () => fillDeptSelect($("fDept"), $("fCollege").value, "請選擇系所"));
+      // 先選系所也可以：自動帶出所屬學院
+      $("fDept").addEventListener("change", () => {
+        const d = $("fDept").value;
+        if (d && !$("fCollege").value) {
+          $("fCollege").value = collegeOfDept(d);
+          fillDeptSelect($("fDept"), $("fCollege").value, "請選擇系所");
+          $("fDept").value = d;
+        }
+      });
       fillRoomSelect($("fPref1"), "請選擇教室");
       fillRoomSelect($("fPref2"), "（不填）");
       fillRoomSelect($("fPref3"), "（不填）");
@@ -1249,6 +1984,7 @@
         $("repeatBox").style.display = $("fRepeat").checked ? "block" : "none";
       });
       $("courseForm").addEventListener("submit", submitForm);
+      $("rosterClose").addEventListener("click", () => $("rosterDialog").close());
       $("btnCancelEdit").addEventListener("click", resetForm);
       $("listStatus").addEventListener("change", renderCourses);
 
