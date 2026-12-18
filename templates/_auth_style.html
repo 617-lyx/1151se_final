@@ -1,39 +1,38 @@
 <style>
   * { box-sizing: border-box; }
-  body { font-family: "Microsoft JhengHei", "PingFang TC", sans-serif; background: #f4f6f9; margin: 0; color: #1f2937; }
-  .auth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 40px 16px; }
-  .auth-card { background: #fff; width: 100%; max-width: 420px; border-radius: 14px; box-shadow: 0 8px 28px rgba(15,23,42,.08); padding: 34px 34px 28px; }
+  .auth-wrap { min-height: calc(100vh - 220px); display: flex; align-items: center; justify-content: center; padding: 10px 0 20px; }
+  .auth-card { background: #fff; width: 100%; max-width: 420px; border-radius: 3px; box-shadow: 0 8px 28px rgba(30,30,30,.08); padding: 34px 34px 28px; }
   .auth-card.wide { max-width: 520px; }
-  .brand { text-align: center; margin-bottom: 22px; }
-  .brand .logo { width: 52px; height: 52px; border-radius: 14px; background: linear-gradient(135deg,#2563eb,#1e3a8a); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: bold; }
-  .brand h1 { font-size: 1.35rem; margin: 12px 0 4px; color: #1e293b; }
-  .brand p { margin: 0; color: #64748b; font-size: .92rem; }
-  label { display: block; font-size: .88rem; color: #475569; margin: 14px 0 6px; font-weight: bold; }
-  label .opt { font-weight: normal; color: #94a3b8; }
-  input, select { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 1rem; font-family: inherit; background: #fff; }
-  input:focus, select:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
-  .hint { font-size: .8rem; color: #94a3b8; margin-top: 5px; }
+  .auth-card .brand { text-align: center; margin-bottom: 22px; }
+  .auth-card .brand .logo { width: 52px; height: 52px; border-radius: 3px; background: var(--brand); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: 600; font-family: var(--serif); }
+  .auth-card .brand h1 { font-size: 1.35rem; margin: 12px 0 4px; color: #26302b; }
+  .auth-card .brand p { margin: 0; color: #736e62; font-size: .92rem; }
+  label { display: block; font-size: .88rem; color: #4f4b43; margin: 14px 0 6px; font-weight: bold; }
+  label .opt { font-weight: normal; color: #9c968a; }
+  input, select { width: 100%; padding: 11px 12px; border: 1px solid #cfc7b4; border-radius: 3px; font-size: 1rem; font-family: inherit; background: #fff; }
+  input:focus, select:focus { outline: none; border-color: #2f5d50; box-shadow: 0 0 0 3px rgba(47,93,80,.15); }
+  .hint { font-size: .8rem; color: #9c968a; margin-top: 5px; }
   .pw { position: relative; }
   .pw input { padding-right: 44px; }
   /* 隱藏 Edge / IE 內建的顯示密碼眼睛，避免和自訂按鈕重疊 */
   input::-ms-reveal, input::-ms-clear { display: none; }
-  .pw button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: none; background: none; color: #94a3b8; cursor: pointer; border-radius: 6px; display: flex; align-items: center; justify-content: center; padding: 0; }
-  .pw button:hover { color: #2563eb; background: #eff6ff; }
+  .pw button { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: none; background: none; color: #9c968a; cursor: pointer; border-radius: 3px; display: flex; align-items: center; justify-content: center; padding: 0; }
+  .pw button:hover { color: #2f5d50; background: #f1f5f2; }
   .pw button svg { width: 20px; height: 20px; }
-  .btn-main { width: 100%; margin-top: 22px; padding: 12px; border: none; border-radius: 8px; background: #2563eb; color: #fff; font-size: 1rem; font-weight: bold; cursor: pointer; font-family: inherit; }
-  .btn-main:hover { background: #1d4ed8; }
-  .alert { padding: 10px 12px; border-radius: 8px; font-size: .9rem; margin-bottom: 6px; }
-  .alert.err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
-  .alert.ok { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
-  .foot { text-align: center; margin-top: 18px; font-size: .9rem; color: #64748b; }
-  .foot a, a.link { color: #2563eb; text-decoration: none; font-weight: bold; }
+  .btn-main { width: 100%; margin-top: 22px; padding: 12px; border: none; border-radius: 3px; background: #2f5d50; color: #fff; font-size: 1rem; font-weight: bold; cursor: pointer; font-family: inherit; }
+  .btn-main:hover { background: #284f44; }
+  .alert { padding: 10px 12px; border-radius: 3px; font-size: .9rem; margin-bottom: 6px; }
+  .alert.err { background: #fbf2f1; color: #9b2219; border: 1px solid #ebc8c4; }
+  .alert.ok { background: #f3f8f4; color: #356b43; border: 1px solid #cfe3d4; }
+  .foot { text-align: center; margin-top: 18px; font-size: .9rem; color: #736e62; }
+  .foot a, a.link { color: #2f5d50; text-decoration: none; font-weight: bold; }
   .foot a:hover, a.link:hover { text-decoration: underline; }
   .roles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .roles label { margin: 0; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; cursor: pointer; display: flex; gap: 8px; align-items: center; font-weight: normal; color: #334155; }
+  .roles label { margin: 0; border: 1px solid #cfc7b4; border-radius: 3px; padding: 10px 12px; cursor: pointer; display: flex; gap: 8px; align-items: center; font-weight: normal; color: #3a3832; }
   .roles input { width: auto; }
-  .roles label:has(input:checked) { border-color: #2563eb; background: #eff6ff; color: #1e3a8a; font-weight: bold; }
-  .back { display: inline-block; margin-bottom: 14px; color: #64748b; text-decoration: none; font-size: .9rem; }
-  .back:hover { color: #2563eb; }
+  .roles label:has(input:checked) { border-color: #2f5d50; background: #f1f5f2; color: #1f3f36; font-weight: bold; }
+  .back { display: inline-block; margin-bottom: 14px; color: #736e62; text-decoration: none; font-size: .9rem; }
+  .back:hover { color: #2f5d50; }
 </style>
 <script>
   const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';

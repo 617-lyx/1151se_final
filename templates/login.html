@@ -3,12 +3,14 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>登入｜管院空間與教學資源整合系統</title>
+{% include "_head.html" %}
 {% include "_auth_style.html" %}
 </head>
-<body>
+<body class="app">
+{% include "_nav.html" %}
+<main class="app-main">
 <div class="auth-wrap">
   <div class="auth-card">
-    <a class="back" href="/">← 回首頁</a>
     <div class="brand">
       <div class="logo">管</div>
       <h1>登入</h1>
@@ -31,5 +33,7 @@
     <div class="foot" style="margin-top:8px;font-size:.82rem">不需登入也可以 <a href="/spaces">瀏覽空間資訊</a></div>
   </div>
 </div>
+</main>
+{% include "_footer.html" %}
 </body>
 </html>

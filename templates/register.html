@@ -3,12 +3,14 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>註冊｜管院空間與教學資源整合系統</title>
+{% include "_head.html" %}
 {% include "_auth_style.html" %}
 </head>
-<body>
+<body class="app">
+{% include "_nav.html" %}
+<main class="app-main">
 <div class="auth-wrap">
   <div class="auth-card wide">
-    <a class="back" href="/">← 回首頁</a>
     <div class="brand">
       <div class="logo">管</div>
       <h1>註冊帳號</h1>
@@ -18,8 +20,8 @@
     <form method="post" action="/register">
       <label>身分</label>
       <div class="roles">
-        <label><input type="radio" name="role" value="user" {% if form.role != 'teacher' %}checked{% endif %}> 🎓 學生 / 一般使用者</label>
-        <label><input type="radio" name="role" value="teacher" {% if form.role == 'teacher' %}checked{% endif %}> 👩‍🏫 教師</label>
+        <label><input type="radio" name="role" value="user" {% if form.role != 'teacher' %}checked{% endif %}> 學生 / 一般使用者</label>
+        <label><input type="radio" name="role" value="teacher" {% if form.role == 'teacher' %}checked{% endif %}> 教師</label>
       </div>
       <label for="username">帳號</label>
       <input id="username" name="username" value="{{ form.username or '' }}" placeholder="學號或教職員編號" pattern="[A-Za-z0-9_.\-]{3,30}" autocomplete="username" required>
@@ -41,5 +43,7 @@
     <div class="foot">已經有帳號？<a href="/login">登入</a></div>
   </div>
 </div>
+</main>
+{% include "_footer.html" %}
 </body>
 </html>
