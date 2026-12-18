@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>志願排課模組</title>
+  <title>志願排課</title>
   <!-- 週日曆：FullCalendar v6（CDN） -->
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
   <style>
@@ -422,14 +422,14 @@
     </div>
 
     <div class="page-header">
-      <h1>志願排課模組</h1>
+      <h1>志願排課</h1>
       <p>教師登記課程時段與教室志願，管理員依志願排定教室，並以週課表檢視所有排課狀態。</p>
     </div>
 
     {% if not user %}
       <section class="card login-required">
         <h2>請先登入</h2>
-        <p style="color: var(--text-muted);">志願排課模組需要登入後才能使用。</p>
+        <p style="color: var(--text-muted);">志願排課需要登入後才能使用。</p>
         <a href="/" class="btn btn-primary" style="text-decoration: none;">回首頁登入</a>
       </section>
     {% else %}
@@ -1492,7 +1492,7 @@
           items: data.teacher.map(p => ({ reason: p.reason, courses: p.courses, date: p.overlap_start }))
         },
         {
-          key: "booking", title: "排定教室與借用重疊", hint: "已排定的課程與模組二已核准／借出中的借用撞到",
+          key: "booking", title: "排定教室與借用重疊", hint: "已排定的課程與已核准／借出中的借用撞到",
           items: data.booking.map(b => ({ reason: b.reason, courses: [b.course], date: b.overlap_start }))
         },
         {

@@ -178,7 +178,7 @@
     <label>樓層<select id="fFloor" onchange="render()"><option value="">全部</option></select></label>
     <label>類型<select id="fType" onchange="render()"><option value="">全部</option></select></label>
     <label>容納人數至少<input id="fCap" type="number" min="0" placeholder="例如 50" oninput="render()"></label>
-    <label>關鍵字<input id="fQ" placeholder="編號、名稱、設備…" oninput="render()"></label>
+    <label>關鍵字<input id="fQ" placeholder="編號、類型、樓層、設備、課程、老師…" oninput="render()" style="min-width:230px"></label>
     <label class="chk"><input type="checkbox" id="fFree" onchange="render()"> 只看目前空閒</label>
     <button class="btn btn-ghost" onclick="resetFilters()">清除條件</button>
     <span class="updated" id="updated"></span>
@@ -350,13 +350,23 @@ function resetFilters() {
 
 function matches(r) {
   const b = $("fBuilding").value, f = $("fFloor").value, t = $("fType").value;
-  const cap = parseInt($("fCap").value, 10), q = $("fQ").value.trim().toLowerCase();
+  const cap = parseInt($("fCap").value, 10);
+  const words = $("fQ").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (b && r.building !== b) return false;
   if (f && r.floor !== f) return false;
   if (t && r.room_type !== t) return false;
   if (cap && !(r.capacity >= cap)) return false;
   if ($("fFree").checked && r.in_use) return false;
-  if (q && ![r.room_code, r.name, r.equipment, r.description].some(v => (v || "").toLowerCase().includes(q))) return false;
+  if (words.length) {
+    // 關鍵字可搜尋：編號（含不加「管」，如 457）、名稱、類型、大樓、樓層（4F／4樓）、設備、說明、排定課程與授課老師
+    const f = r.floor || "";
+    const hay = [
+      r.room_code, (r.room_code || "").replace(/^管/, ""), r.name, r.room_type, r.building,
+      f && floorLabel(f), f && (f.startsWith("B") ? `地下${f.slice(1)}樓` : `${f}樓`),
+      r.equipment, r.description, r.course_now, ...(r.course_words || []),
+    ].filter(Boolean).join(" ").toLowerCase();
+    if (!words.every(w => hay.includes(w))) return false;
+  }
   return true;
 }
 

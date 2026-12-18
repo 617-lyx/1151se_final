@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS rooms (
 
 CREATE TABLE IF NOT EXISTS bookings (
     id SERIAL PRIMARY KEY,
-    room_id INT NOT NULL REFERENCES rooms(id),
+    room_id INT REFERENCES rooms(id),            -- 可為空：僅借用物品（不借教室）
     user_id INT NOT NULL REFERENCES users(id),
     booking_date DATE NOT NULL,
     start_time TIME NOT NULL,
