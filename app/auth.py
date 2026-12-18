@@ -1,9 +1,9 @@
 """
-共用功能：帳號註冊、登入、登出、帳號管理（三個模組共用同一份 users 資料與 session）
+共用功能：帳號註冊、審核、登入、登出（三個模組共用同一份 users 資料與 session）
 
-- 註冊：填寫帳號（學號／教職員編號）、姓名、Email、密碼、身分（學生或教師），註冊完成即自動登入
-- 帳號管理：管理員可調整身分、重設密碼、停用／重新啟用帳號
-- 登入：帳號＋密碼，被停用的帳號無法登入
+- 註冊：填寫帳號（學號／教職員編號）、姓名、Email、密碼、身分（學生或教師），送出後為「待審核」
+- 審核：管理員核准或退件（可加註審核意見），也可調整身分、重設密碼、停用帳號
+- 登入：帳號＋密碼，只有「已核准」的帳號可以登入
 - 登入後 session["user"] = {"id", "name", "role", "username"}，與各模組原本使用的格式相同
 
 密碼使用 PBKDF2-SHA256（Python 內建 hashlib）加鹽雜湊後儲存，資料庫中不存明碼。
@@ -31,7 +31,7 @@ TEMPLATE_DIR = BASE_DIR / "templates" if (BASE_DIR / "templates").exists() else 
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 
 ROLE_TEXT = {"user": "學生 / 一般使用者", "teacher": "教師", "admin": "空間管理員"}
-STATUS_TEXT = {"approved": "使用中", "disabled": "已停用", "pending": "使用中", "rejected": "已停用"}
+STATUS_TEXT = {"pending": "待審核", "approved": "已核准", "rejected": "已退件", "disabled": "已停用"}
 SELF_REGISTER_ROLES = ("user", "teacher")   # 管理員身分只能由管理員指派
 
 # 預設管理員帳號（第一次啟動時建立，登入後請立即修改密碼）
@@ -90,8 +90,6 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at    TIMESTAMPTZ NOT NULL DE
 def ensure_schema():
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(SCHEMA_SQL)
-        # 不再需要管理員審核：先前註冊後仍在「待審核」的帳號一律改為可使用
-        cur.execute("UPDATE users SET status = 'approved' WHERE status = 'pending'")
         # 舊資料（以前只輸入姓名登入）沒有帳號：以 u<id> 當帳號，之後由管理員重設密碼才能登入
         cur.execute("UPDATE users SET username = 'u' || id WHERE username IS NULL")
         cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_username_key ON users (lower(username))")
@@ -169,7 +167,11 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
         if u and not u["password_hash"] and u["status"] == "approved":
             return fail("此帳號尚未設定密碼，請聯絡管理員重設密碼")
         return fail("帳號或密碼錯誤")
-    if u["status"] in ("disabled", "rejected"):
+    if u["status"] == "pending":
+        return fail("帳號審核中，管理員核准後即可登入")
+    if u["status"] == "rejected":
+        return fail("帳號未通過審核" + (f"：{u['review_note']}" if u["review_note"] else ""))
+    if u["status"] == "disabled":
         return fail("此帳號已被停用，請聯絡管理員")
 
     request.session.clear()
@@ -226,19 +228,14 @@ def register(
         with get_conn() as conn, conn.cursor() as cur:
             cur.execute(
                 """INSERT INTO users (username, name, email, role, status, password_hash)
-                   VALUES (%s, %s, %s, %s, 'approved', %s)
-                   RETURNING id, username, name, role""",
+                   VALUES (%s, %s, %s, %s, 'pending', %s)""",
                 (form["username"], form["name"], form["email"] or None, role, hash_password(password)),
             )
-            u = cur.fetchone()
     except pg_errors.UniqueViolation as e:
         if "username" in str(e):
             return fail("這個帳號已經有人註冊了")
         return fail("這個姓名已經有人使用，請加上系級或其他可辨識的文字，例如「王小明（資管三）」")
-    # 註冊完成直接登入
-    request.session.clear()
-    request.session["user"] = {"id": u["id"], "name": u["name"], "role": u["role"], "username": u["username"]}
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/login?msg=" + quote("註冊成功！管理員核准後即可登入"), status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -271,10 +268,10 @@ def change_password(request: Request, old_password: str = Form(...), new_passwor
 
 
 # ---------------------------------------------------------------------------
-# 管理員：帳號管理
+# 管理員：帳號審核與管理
 # ---------------------------------------------------------------------------
 @router.get("/admin/users", response_class=HTMLResponse)
-def admin_users_page(request: Request, status: str = "all", q: str = "", msg: str = ""):
+def admin_users_page(request: Request, status: str = "pending", q: str = "", msg: str = ""):
     user = current_user(request)
     if not user:
         return RedirectResponse("/login?next=/admin/users", status_code=303)
@@ -301,7 +298,7 @@ def _back(status: str, msg: str):
 
 
 @router.post("/admin/users/{user_id}/review")
-def review_user(request: Request, user_id: int, action: str = Form(...), note: str = Form(""), back: str = Form("all")):
+def review_user(request: Request, user_id: int, action: str = Form(...), note: str = Form(""), back: str = Form("pending")):
     admin = require_admin_page(request)
     if action not in ("approve", "reject", "disable", "enable"):
         raise HTTPException(400, "未知的操作")
