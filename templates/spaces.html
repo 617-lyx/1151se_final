@@ -410,7 +410,17 @@ function drawFloor(svg, building, floor, opt = {}) {
 function drawPlanFloor(svg, building, floor, plan, opt) {
   const [cx, cy, cw, ch] = plan.crop;
   svg.setAttribute("viewBox", `${cx} ${cy} ${cw} ${ch}`);
-  svg.innerHTML = `<image href="${plan.url}" x="0" y="0" width="${plan.w}" height="${plan.h}"/>`;
+  svg.style.background = "#fff";
+  // 建築物只佔圖的一部分時（B1、1F），裁掉空白並移到正中間
+  const [x0, x1] = (plan.content && plan.content[`${building}|${floor}`]) || [cx, cx + cw];
+  const dx = Math.round(cx + cw / 2 - (x0 + x1) / 2);
+  const clipId = svg.id + "-clip";
+  svg.innerHTML = `
+    <defs><clipPath id="${clipId}"><rect x="${x0}" y="${cy}" width="${x1 - x0}" height="${ch}"/></clipPath></defs>
+    <g class="plan" transform="translate(${dx},0)">
+      <image href="${plan.url}" x="0" y="0" width="${plan.w}" height="${plan.h}" clip-path="url(#${clipId})"/>
+    </g>`;
+  const layer = svg.querySelector("g.plan");
   const rooms = ROOMS.filter(r => r.building === building && r.floor === floor && (!opt.exclude || r.id !== opt.exclude));
   const all = rooms.concat(opt.extra ? [opt.extra] : []).filter(r => r.map_x != null);
   const unit = cw / 1000;  // 約等於畫面上 1px
@@ -433,12 +443,13 @@ function drawPlanFloor(svg, building, floor, plan, opt) {
       ${r.in_use && !isExtra ? `<circle cx="${r.map_x + w / 2 - 9 * unit}" cy="${r.map_y - h / 2 + 9 * unit}" r="${6 * unit}" fill="#dc2626" stroke="#fff" stroke-width="${1.5 * unit}"/>` : ""}
       ${isExtra && !editing ? `<text x="${r.map_x}" y="${r.map_y}" text-anchor="middle" dominant-baseline="middle" font-size="${16 * unit}" font-weight="bold" fill="#b91c1c">${esc(r.room_code)}</text>` : ""}`;
     if (opt.onClick) g.addEventListener("click", () => opt.onClick(r));
-    svg.appendChild(g);
+    layer.appendChild(g);
   });
 }
 
 function drawSchematicFloor(svg, building, floor, opt = {}) {
   svg.setAttribute("viewBox", "0 0 1000 600");
+  svg.style.background = "";
   const rooms = ROOMS.filter(r => r.building === building && r.floor === floor && (!opt.exclude || r.id !== opt.exclude));
   const extra = opt.extra ? [opt.extra] : [];
   const all = rooms.concat(extra).filter(r => r.map_x != null);
@@ -635,13 +646,18 @@ function drawEditMap() {
 
 $("eMap").addEventListener("click", e => {
   const svg = $("eMap");
+  const layer = svg.querySelector("g.plan") || svg;
   const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
-  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+  const p = pt.matrixTransform(layer.getScreenCTM().inverse());
   const vb = svg.viewBox.baseVal;
-  const onPlan = !!planOf($("eBuilding").value.trim(), $("eFloor").value.trim());
+  const plan = planOf($("eBuilding").value.trim(), $("eFloor").value.trim());
+  const onPlan = !!plan;
   const pad = onPlan ? 0 : 40;
+  const [minX, maxX] = onPlan
+    ? ((plan.content && plan.content[`${$("eBuilding").value.trim()}|${$("eFloor").value.trim()}`]) || [vb.x, vb.x + vb.width])
+    : [vb.x, vb.x + vb.width];
   editPos = {
-    x: Math.round(Math.min(vb.x + vb.width - pad, Math.max(vb.x + pad, p.x))),
+    x: Math.round(Math.min(maxX - pad, Math.max(minX + pad, p.x))),
     y: Math.round(Math.min(vb.y + vb.height - pad, Math.max(vb.y + pad, p.y))),
     w: onPlan ? (editPos && editPos.w) || META.plan.default_size[0] : null,
     h: onPlan ? (editPos && editPos.h) || META.plan.default_size[1] : null,
