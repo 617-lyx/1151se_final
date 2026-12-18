@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>帳號審核與管理｜管院空間與教學資源整合系統</title>
+{% include "_auth_style.html" %}
+<style>
+  .page { max-width: 1100px; margin: 0 auto; padding: 28px 20px 60px; }
+  .top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .top h1 { margin: 0; font-size: 1.4rem; color: #1e293b; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0 14px; align-items: center; }
+  .tab { padding: 8px 16px; border-radius: 999px; background: #fff; border: 1px solid #e2e8f0; color: #475569; text-decoration: none; font-weight: bold; font-size: .9rem; }
+  .tab.active { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
+  .tab .n { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 4px; border-radius: 999px; background: #e2e8f0; color: #334155; font-size: .78rem; text-align: center; }
+  .tab.active .n { background: rgba(255,255,255,.25); color: #fff; }
+  .tab.warn .n { background: #ef4444; color: #fff; }
+  form.search { margin-left: auto; display: flex; gap: 6px; }
+  form.search input { width: 220px; padding: 8px 10px; font-size: .9rem; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(15,23,42,.06); font-size: .9rem; }
+  th { text-align: left; background: #f8fafc; color: #64748b; font-weight: bold; padding: 11px 12px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
+  td { padding: 11px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: .78rem; font-weight: bold; white-space: nowrap; }
+  .s-pending { background: #fef9c3; color: #854d0e; } .s-approved { background: #dcfce7; color: #15803d; }
+  .s-rejected { background: #fee2e2; color: #b91c1c; } .s-disabled { background: #e2e8f0; color: #475569; }
+  .note { color: #64748b; font-size: .82rem; margin-top: 4px; }
+  .acts { display: flex; flex-direction: column; gap: 6px; min-width: 250px; }
+  .acts form { display: flex; gap: 6px; margin: 0; align-items: center; }
+  .acts input, .acts select { padding: 6px 8px; font-size: .85rem; }
+  .b { padding: 6px 12px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-family: inherit; font-size: .84rem; white-space: nowrap; }
+  .b-ok { background: #16a34a; color: #fff; } .b-no { background: #ef4444; color: #fff; }
+  .b-gray { background: #e2e8f0; color: #334155; }
+  .empty { text-align: center; color: #94a3b8; padding: 40px 0; }
+  .muted { color: #94a3b8; font-size: .8rem; }
+</style>
+</head>
+<body>
+<div class="page">
+  <a class="back" href="/">← 回首頁</a>
+  <div class="top">
+    <h1>👥 帳號審核與管理</h1>
+    <span class="muted">目前登入：{{ user.name }}（{{ user.username }}）</span>
+  </div>
+  {% if msg %}<div class="alert ok" style="margin-top:14px">{{ msg }}</div>{% endif %}
+  <div class="tabs">
+    {% for key, label in [('pending','待審核'),('approved','已核准'),('rejected','已退件'),('disabled','已停用'),('all','全部')] %}
+      {% set n = counts.values()|sum if key == 'all' else counts.get(key, 0) %}
+      <a class="tab {% if status == key %}active{% endif %} {% if key == 'pending' and n %}warn{% endif %}" href="/admin/users?status={{ key }}">{{ label }}<span class="n">{{ n }}</span></a>
+    {% endfor %}
+    <form class="search" method="get" action="/admin/users">
+      <input type="hidden" name="status" value="{{ status }}">
+      <input name="q" value="{{ q }}" placeholder="搜尋帳號、姓名、Email">
+      <button class="b b-gray">搜尋</button>
+    </form>
+  </div>
+  {% if rows %}
+  <table>
+    <tr><th>帳號</th><th>姓名 / Email</th><th>身分</th><th>狀態</th><th>申請時間</th><th>操作</th></tr>
+    {% for r in rows %}
+    <tr>
+      <td><b>{{ r.username }}</b>{% if not r.has_password %}<div class="note">⚠️ 尚未設定密碼</div>{% endif %}</td>
+      <td>{{ r.name }}{% if r.email %}<div class="note">{{ r.email }}</div>{% endif %}</td>
+      <td>
+        <form method="post" action="/admin/users/{{ r.id }}/role" style="margin:0">
+          <input type="hidden" name="back" value="{{ status }}">
+          <select name="role" onchange="this.form.submit()" style="padding:6px 8px;font-size:.85rem;width:auto">
+            {% for k, v in role_text.items() %}<option value="{{ k }}" {% if r.role == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
+          </select>
+        </form>
+      </td>
+      <td>
+        <span class="badge s-{{ r.status }}">{{ status_text.get(r.status, r.status) }}</span>
+        {% if r.review_note %}<div class="note">意見：{{ r.review_note }}</div>{% endif %}
+      </td>
+      <td class="muted">{{ r.created_at.strftime('%Y/%m/%d %H:%M') if r.created_at else '—' }}</td>
+      <td>
+        <div class="acts">
+          {% if r.status == 'pending' or r.status == 'rejected' %}
+          <form method="post" action="/admin/users/{{ r.id }}/review">
+            <input type="hidden" name="back" value="{{ status }}">
+            <input name="note" placeholder="審核意見（選填）" style="flex:1">
+            <button class="b b-ok" name="action" value="approve">核准</button>
+            {% if r.status == 'pending' %}<button class="b b-no" name="action" value="reject">退件</button>{% endif %}
+          </form>
+          {% elif r.status == 'approved' %}
+          <form method="post" action="/admin/users/{{ r.id }}/review">
+            <input type="hidden" name="back" value="{{ status }}">
+            <button class="b b-gray" name="action" value="disable" onclick="return confirm('確定要停用 {{ r.username }}？停用後將無法登入。')">停用帳號</button>
+          </form>
+          {% elif r.status == 'disabled' %}
+          <form method="post" action="/admin/users/{{ r.id }}/review">
+            <input type="hidden" name="back" value="{{ status }}">
+            <button class="b b-ok" name="action" value="enable">重新啟用</button>
+          </form>
+          {% endif %}
+          <form method="post" action="/admin/users/{{ r.id }}/reset-password">
+            <input type="hidden" name="back" value="{{ status }}">
+            <button class="b b-gray" onclick="return confirm('確定要重設 {{ r.username }} 的密碼？')">重設密碼</button>
+          </form>
+        </div>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+    <div class="empty">{% if status == 'pending' %}目前沒有待審核的帳號 🎉{% else %}沒有符合的帳號{% endif %}</div>
+  {% endif %}
+</div>
+</body>
+</html>

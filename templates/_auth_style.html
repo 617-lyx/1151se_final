@@ -1,0 +1,39 @@
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: "Microsoft JhengHei", "PingFang TC", sans-serif; background: #f4f6f9; margin: 0; color: #1f2937; }
+  .auth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 40px 16px; }
+  .auth-card { background: #fff; width: 100%; max-width: 420px; border-radius: 14px; box-shadow: 0 8px 28px rgba(15,23,42,.08); padding: 34px 34px 28px; }
+  .auth-card.wide { max-width: 520px; }
+  .brand { text-align: center; margin-bottom: 22px; }
+  .brand .logo { width: 52px; height: 52px; border-radius: 14px; background: linear-gradient(135deg,#2563eb,#1e3a8a); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: bold; }
+  .brand h1 { font-size: 1.35rem; margin: 12px 0 4px; color: #1e293b; }
+  .brand p { margin: 0; color: #64748b; font-size: .92rem; }
+  label { display: block; font-size: .88rem; color: #475569; margin: 14px 0 6px; font-weight: bold; }
+  label .opt { font-weight: normal; color: #94a3b8; }
+  input, select { width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 1rem; font-family: inherit; background: #fff; }
+  input:focus, select:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+  .hint { font-size: .8rem; color: #94a3b8; margin-top: 5px; }
+  .pw { position: relative; }
+  .pw button { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: none; background: none; color: #64748b; cursor: pointer; font-size: .82rem; font-family: inherit; }
+  .btn-main { width: 100%; margin-top: 22px; padding: 12px; border: none; border-radius: 8px; background: #2563eb; color: #fff; font-size: 1rem; font-weight: bold; cursor: pointer; font-family: inherit; }
+  .btn-main:hover { background: #1d4ed8; }
+  .alert { padding: 10px 12px; border-radius: 8px; font-size: .9rem; margin-bottom: 6px; }
+  .alert.err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+  .alert.ok { background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
+  .foot { text-align: center; margin-top: 18px; font-size: .9rem; color: #64748b; }
+  .foot a, a.link { color: #2563eb; text-decoration: none; font-weight: bold; }
+  .foot a:hover, a.link:hover { text-decoration: underline; }
+  .roles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .roles label { margin: 0; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; cursor: pointer; display: flex; gap: 8px; align-items: center; font-weight: normal; color: #334155; }
+  .roles input { width: auto; }
+  .roles label:has(input:checked) { border-color: #2563eb; background: #eff6ff; color: #1e3a8a; font-weight: bold; }
+  .back { display: inline-block; margin-bottom: 14px; color: #64748b; text-decoration: none; font-size: .9rem; }
+  .back:hover { color: #2563eb; }
+</style>
+<script>
+  function togglePw(btn) {
+    const i = btn.previousElementSibling;
+    i.type = i.type === "password" ? "text" : "password";
+    btn.textContent = i.type === "password" ? "顯示" : "隱藏";
+  }
+</script>

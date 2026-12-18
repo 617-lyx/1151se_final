@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>註冊｜管院空間與教學資源整合系統</title>
+{% include "_auth_style.html" %}
+</head>
+<body>
+<div class="auth-wrap">
+  <div class="auth-card wide">
+    <a class="back" href="/">← 回首頁</a>
+    <div class="brand">
+      <div class="logo">管</div>
+      <h1>註冊帳號</h1>
+      <p>送出後需經管理員審核，核准後即可登入</p>
+    </div>
+    {% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+    <form method="post" action="/register">
+      <label>身分</label>
+      <div class="roles">
+        <label><input type="radio" name="role" value="user" {% if form.role != 'teacher' %}checked{% endif %}> 🎓 學生 / 一般使用者</label>
+        <label><input type="radio" name="role" value="teacher" {% if form.role == 'teacher' %}checked{% endif %}> 👩‍🏫 教師</label>
+      </div>
+      <label for="username">帳號</label>
+      <input id="username" name="username" value="{{ form.username or '' }}" placeholder="學號或教職員編號" pattern="[A-Za-z0-9_.\-]{3,30}" autocomplete="username" required>
+      <div class="hint">3～30 個英文字母、數字或 _ . -，登入時使用</div>
+      <label for="name">姓名</label>
+      <input id="name" name="name" value="{{ form.name or '' }}" maxlength="50" placeholder="借用紀錄與課表上會顯示這個名字" required>
+      <label for="email">Email <span class="opt">（選填）</span></label>
+      <input id="email" name="email" type="email" value="{{ form.email or '' }}" placeholder="例如 s111213000@mail1.ncnu.edu.tw">
+      <label for="password">密碼</label>
+      <div class="pw">
+        <input id="password" name="password" type="password" minlength="8" autocomplete="new-password" required>
+        <button type="button" onclick="togglePw(this)">顯示</button>
+      </div>
+      <div class="hint">至少 8 個字元，需包含英文字母與數字</div>
+      <label for="password2">確認密碼</label>
+      <input id="password2" name="password2" type="password" minlength="8" autocomplete="new-password" required>
+      <button class="btn-main" type="submit">送出註冊申請</button>
+    </form>
+    <div class="foot">已經有帳號？<a href="/login">登入</a></div>
+  </div>
+</div>
+</body>
+</html>
