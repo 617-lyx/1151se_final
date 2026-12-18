@@ -302,10 +302,15 @@ def admin_users_page(request: Request, status: str = "pending", q: str = "", msg
         where.append("status = %s"); params.append(status)
     if q.strip():
         where.append("(username ILIKE %s OR name ILIKE %s OR email ILIKE %s)"); params += [f"%{q.strip()}%"] * 3
-    sql = ("SELECT id, username, name, email, role, status, review_note, created_at, reviewed_at, "
-           "(password_hash IS NOT NULL) AS has_password FROM users"
-           + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY created_at DESC, id DESC")
     with get_conn() as conn, conn.cursor() as cur:
+        # 每個帳號的借用、課程數（刪除帳號時會一起刪除，先讓管理員看到）
+        has_courses = _courses_ready(cur)
+        course_cnt = "(SELECT count(*) FROM courses c WHERE c.teacher_id = users.id)" if has_courses else "0"
+        sql = ("SELECT id, username, name, email, role, status, review_note, created_at, reviewed_at, "
+               "(password_hash IS NOT NULL) AS has_password, "
+               "(SELECT count(*) FROM bookings b WHERE b.user_id = users.id) AS booking_count, "
+               f"{course_cnt} AS course_count FROM users"
+               + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY created_at DESC, id DESC")
         cur.execute(sql, params)
         rows = cur.fetchall()
         cur.execute("SELECT status, count(*) AS n FROM users GROUP BY status")
@@ -348,6 +353,44 @@ def change_role(request: Request, user_id: int, role: str = Form(...), back: str
         cur.execute("UPDATE users SET role = %s WHERE id = %s RETURNING username", (role, user_id))
         row = cur.fetchone()
     return _back(back, f"已將 {row['username']} 的身分改為「{ROLE_TEXT[role]}」" if row else "找不到該帳號")
+
+
+def _courses_ready(cur) -> bool:
+    cur.execute("SELECT to_regclass('public.courses') IS NOT NULL AS ok")
+    return cur.fetchone()["ok"]
+
+
+@router.post("/admin/users/{user_id}/delete")
+def delete_user(request: Request, user_id: int, back: str = Form("all")):
+    """刪除帳號，連同此帳號的借用紀錄（模組二）與登記的課程（模組三，志願與選課名單會連帶刪除）。"""
+    admin = require_admin_page(request)
+    if user_id == admin["id"]:
+        return _back(back, "不能刪除自己的帳號")
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT username, role FROM users WHERE id = %s", (user_id,))
+        target = cur.fetchone()
+        if not target:
+            return _back(back, "找不到該帳號")
+        if target["role"] == "admin":
+            cur.execute("SELECT count(*) AS n FROM users WHERE role = 'admin' AND status = 'approved' AND id <> %s", (user_id,))
+            if cur.fetchone()["n"] == 0:
+                return _back(back, "系統至少要保留一個管理員帳號")
+        cur.execute("DELETE FROM bookings WHERE user_id = %s", (user_id,))       # booking_items 會連帶刪除
+        n_bookings = cur.rowcount
+        n_courses = 0
+        if _courses_ready(cur):
+            cur.execute("DELETE FROM courses WHERE teacher_id = %s", (user_id,))  # 志願、選課名單會連帶刪除
+            n_courses = cur.rowcount
+        try:
+            cur.execute("DELETE FROM users WHERE id = %s", (user_id,))
+        except pg_errors.ForeignKeyViolation:
+            raise HTTPException(409, "此帳號仍有其他資料關聯，無法刪除，請改用「停用帳號」")
+    extra = []
+    if n_bookings:
+        extra.append(f"{n_bookings} 筆借用紀錄")
+    if n_courses:
+        extra.append(f"{n_courses} 門課程")
+    return _back(back, f"已刪除帳號 {target['username']}" + (f"（連同 {'、'.join(extra)}）" if extra else ""))
 
 
 @router.post("/admin/users/{user_id}/reset-password")
