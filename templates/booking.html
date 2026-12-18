@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>空間／物品預約借用模組</title>
+  <title>空間／物品預約借用</title>
   <style>
     :root {
       --bg-color: #f4f6f9;
@@ -472,7 +472,7 @@
         <h1>空間與物品借用審核管理</h1>
         <p>管理員模式：檢視所有空間與器材借用申請，執行審核（核准／退件）與器材領還作業。</p>
       {% else %}
-        <h1>空間與物品預約借用模組</h1>
+        <h1>空間與物品預約借用</h1>
         <p>查詢各教室本週排程、線上申請空間與器材借用，並追蹤審核與領還狀態。</p>
       {% endif %}
     </div>
@@ -481,7 +481,7 @@
       <!-- 未登入狀態：置中提示卡片 -->
       <section class="card login-prompt-card">
         <h2>請先登入</h2>
-        <p>空間與物品預約借用模組需要登入後才能使用。</p>
+        <p>空間與物品預約借用需要登入後才能使用。</p>
         <a href="/" class="btn btn-primary btn-login-link">回首頁登入</a>
       </section>
     {% else %}
@@ -511,11 +511,11 @@
             <div class="form-group time-row">
               <div>
                 <label class="form-label" for="sTime">開始時間</label>
-                <input type="time" id="sTime" value="09:00" required />
+                <select id="sTime" required onchange="syncEndTime()"></select>
               </div>
               <div>
                 <label class="form-label" for="eTime">結束時間</label>
-                <input type="time" id="eTime" value="11:00" required />
+                <select id="eTime" required></select>
               </div>
             </div>
 
@@ -662,7 +662,7 @@
 
               let actionsHtml = "";
               if (isCourse) {
-                actionsHtml = `<span style="color:#94a3b8; font-size:0.83rem;">模組三排課</span>`;
+                actionsHtml = `<span style="color:#94a3b8; font-size:0.83rem;">已排定課程</span>`;
               } else {
                 const isOwner = Number(b.user_id) === Number(CURRENT_USER_ID);
                 const canCancel = (isOwner || IS_ADMIN) && (b.status === "pending" || b.status === "approved");
@@ -778,33 +778,91 @@
       renderBookingsTable();
     }
 
+    // ---- 借用時間：24 小時制下拉選單（08:00–22:00，每 30 分鐘一格）----
+    const TIME_SLOTS = [];
+    for (let m = 8 * 60; m <= 22 * 60; m += 30) {
+      TIME_SLOTS.push(`${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
+    }
+    function fillTimeSelects() {
+      const s = document.getElementById("sTime"), e = document.getElementById("eTime");
+      if (!s || !e) return;
+      s.innerHTML = TIME_SLOTS.slice(0, -1).map(t => `<option value="${t}">${t}</option>`).join("");
+      e.innerHTML = TIME_SLOTS.slice(1).map(t => `<option value="${t}">${t}</option>`).join("");
+      s.value = "09:00";
+      e.value = "11:00";
+    }
+    // 開始時間改了之後，若結束時間不晚於開始，自動調成開始後 1 小時
+    function syncEndTime() {
+      const s = document.getElementById("sTime"), e = document.getElementById("eTime");
+      if (e.value <= s.value) {
+        const i = TIME_SLOTS.indexOf(s.value);
+        e.value = TIME_SLOTS[Math.min(i + 2, TIME_SLOTS.length - 1)];
+      }
+    }
+    document.addEventListener("DOMContentLoaded", fillTimeSelects);
+
+    let submitting = false;   // 送出中，避免連點重複送出
+
     async function addBooking(e) {
       e.preventDefault();
+      if (submitting) return;
       const errBox = document.getElementById("formError");
       const okBox = document.getElementById("formSuccess");
       errBox.textContent = "";
       okBox.textContent = "";
 
+      const roomCode = document.getElementById("roomSelect").value;
+      const bookingDate = document.getElementById("bDate").value;
+      const startTime = document.getElementById("sTime").value;
+      const endTime = document.getElementById("eTime").value;
       const items = [...document.querySelectorAll('input[name="item"]:checked')].map(i => i.value);
-      const res = await fetch("/api/bookings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          room_code: document.getElementById("roomSelect").value,
-          user_id: CURRENT_USER_ID,
-          booking_date: document.getElementById("bDate").value,
-          start_time: document.getElementById("sTime").value,
-          end_time: document.getElementById("eTime").value,
-          items
-        })
-      });
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        errBox.textContent = errData.detail || "預約送出失敗";
+      if (endTime <= startTime) {
+        errBox.textContent = "結束時間必須晚於開始時間";
         return;
       }
-      okBox.textContent = "借用申請已送出！目前狀態為「待審核」。";
-      await loadAll();
+
+      // 已經送出過相同的申請（同教室、同日期、同時段，且還沒取消／退件）→ 先詢問是否再次送出
+      const roomLabel = roomCode || "僅借物品";
+      const dup = ALL_BOOKINGS.find(b =>
+        b.source !== "course" &&
+        b.user_id === CURRENT_USER_ID &&
+        b.room_code === roomLabel &&
+        String(b.booking_date) === bookingDate &&
+        String(b.start_time || "").slice(0, 5) === startTime &&
+        String(b.end_time || "").slice(0, 5) === endTime &&
+        ["pending", "approved", "borrowed"].includes(b.status)
+      );
+      if (dup && !confirm(
+        `你已經送出過相同的借用申請：\n${roomLabel}　${bookingDate}　${startTime}–${endTime}\n\n確定要再次送出嗎？`
+      )) return;
+
+      const btn = e.target.querySelector('button[type="submit"]');
+      submitting = true;
+      if (btn) { btn.disabled = true; btn.textContent = "送出中…"; }
+      try {
+        const res = await fetch("/api/bookings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            room_code: roomCode,
+            user_id: CURRENT_USER_ID,
+            booking_date: bookingDate,
+            start_time: startTime,
+            end_time: endTime,
+            items
+          })
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          errBox.textContent = errData.detail || "預約送出失敗";
+          return;
+        }
+        okBox.textContent = "借用申請已送出！目前狀態為「待審核」。";
+        await loadAll();
+      } finally {
+        submitting = false;
+        if (btn) { btn.disabled = false; btn.textContent = "送出借用申請"; }
+      }
     }
 
     async function cancelBooking(id) {
