@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>帳號管理｜管院空間與教學資源整合系統</title>
+<title>帳號審核與管理｜管院空間與教學資源整合系統</title>
 {% include "_auth_style.html" %}
 <style>
   .page { max-width: 1100px; margin: 0 auto; padding: 28px 20px 60px; }
@@ -38,14 +38,14 @@
 <div class="page">
   <a class="back" href="/">← 回首頁</a>
   <div class="top">
-    <h1>👥 帳號管理</h1>
+    <h1>👥 帳號審核與管理</h1>
     <span class="muted">目前登入：{{ user.name }}（{{ user.username }}）</span>
   </div>
   {% if msg %}<div class="alert ok" style="margin-top:14px">{{ msg }}</div>{% endif %}
   <div class="tabs">
-    {% for key, label in [('all','全部'),('approved','使用中'),('disabled','已停用')] %}
+    {% for key, label in [('pending','待審核'),('approved','已核准'),('rejected','已退件'),('disabled','已停用'),('all','全部')] %}
       {% set n = counts.values()|sum if key == 'all' else counts.get(key, 0) %}
-      <a class="tab {% if status == key %}active{% endif %}" href="/admin/users?status={{ key }}">{{ label }}<span class="n">{{ n }}</span></a>
+      <a class="tab {% if status == key %}active{% endif %} {% if key == 'pending' and n %}warn{% endif %}" href="/admin/users?status={{ key }}">{{ label }}<span class="n">{{ n }}</span></a>
     {% endfor %}
     <form class="search" method="get" action="/admin/users">
       <input type="hidden" name="status" value="{{ status }}">
@@ -55,7 +55,7 @@
   </div>
   {% if rows %}
   <table>
-    <tr><th>帳號</th><th>姓名 / Email</th><th>身分</th><th>狀態</th><th>註冊時間</th><th>操作</th></tr>
+    <tr><th>帳號</th><th>姓名 / Email</th><th>身分</th><th>狀態</th><th>申請時間</th><th>操作</th></tr>
     {% for r in rows %}
     <tr>
       <td><b>{{ r.username }}</b>{% if not r.has_password %}<div class="note">⚠️ 尚未設定密碼</div>{% endif %}</td>
@@ -69,18 +69,25 @@
         </form>
       </td>
       <td>
-        <span class="badge s-{{ r.status }}">{{ '使用中' if r.status == 'approved' else status_text.get(r.status, r.status) }}</span>
-        
+        <span class="badge s-{{ r.status }}">{{ status_text.get(r.status, r.status) }}</span>
+        {% if r.review_note %}<div class="note">意見：{{ r.review_note }}</div>{% endif %}
       </td>
       <td class="muted">{{ r.created_at.strftime('%Y/%m/%d %H:%M') if r.created_at else '—' }}</td>
       <td>
         <div class="acts">
-          {% if r.status == 'approved' %}
+          {% if r.status == 'pending' or r.status == 'rejected' %}
+          <form method="post" action="/admin/users/{{ r.id }}/review">
+            <input type="hidden" name="back" value="{{ status }}">
+            <input name="note" placeholder="審核意見（選填）" style="flex:1">
+            <button class="b b-ok" name="action" value="approve">核准</button>
+            {% if r.status == 'pending' %}<button class="b b-no" name="action" value="reject">退件</button>{% endif %}
+          </form>
+          {% elif r.status == 'approved' %}
           <form method="post" action="/admin/users/{{ r.id }}/review">
             <input type="hidden" name="back" value="{{ status }}">
             <button class="b b-gray" name="action" value="disable" onclick="return confirm('確定要停用 {{ r.username }}？停用後將無法登入。')">停用帳號</button>
           </form>
-          {% elif r.status in ('disabled', 'rejected', 'pending') %}
+          {% elif r.status == 'disabled' %}
           <form method="post" action="/admin/users/{{ r.id }}/review">
             <input type="hidden" name="back" value="{{ status }}">
             <button class="b b-ok" name="action" value="enable">重新啟用</button>
@@ -96,7 +103,7 @@
     {% endfor %}
   </table>
   {% else %}
-    <div class="empty">沒有符合的帳號</div>
+    <div class="empty">{% if status == 'pending' %}目前沒有待審核的帳號 🎉{% else %}沒有符合的帳號{% endif %}</div>
   {% endif %}
 </div>
 </body>

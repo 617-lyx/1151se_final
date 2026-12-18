@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>模組一｜管院空間查詢</title>
+<title>管院空間查詢</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.css">
 <script src="https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.js"></script>
 <style>
@@ -208,7 +208,6 @@
         <span><i style="background:#fee2e2"></i>借出中</span>
         <span><i style="background:#e2e8f0"></i>已歸還</span>
         <span><i style="background:#ede9fe;border-left:3px solid #7c3aed"></i>課程</span>
-        <span>（借用來自模組二、課程來自模組三排課）</span>
       </div>
     </div>
     <div class="actions" id="dActions"></div>
@@ -226,7 +225,7 @@
       <label>大樓<input id="eBuilding" list="buildingList" maxlength="30" placeholder="例如 管理學院"></label>
       <label>樓層<input id="eFloor" maxlength="10" placeholder="例如 4、B1" oninput="drawEditMap()"></label>
       <label>容納人數<input id="eCap" type="number" min="0" max="5000"></label>
-      <label>顯示名稱<input id="eName" disabled><span class="hint">由「類型＋人數」自動產生，模組二借用頁面會顯示這個名稱</span></label>
+      <label>顯示名稱<input id="eName" disabled><span class="hint">由「類型＋人數」自動產生，預約借用頁面會顯示這個名稱</span></label>
       <label class="full">設備<textarea id="eEquip" rows="2" placeholder="例如 投影機、麥克風、電腦、白板"></textarea></label>
       <label class="full">說明<textarea id="eDesc" rows="2" placeholder="其他補充說明"></textarea></label>
       <div class="full">
