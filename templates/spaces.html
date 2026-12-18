@@ -113,7 +113,29 @@
   table.info th { text-align: left; color: #64748b; font-weight: normal; padding: 6px 8px 6px 0; width: 82px; vertical-align: top; }
   table.info td { padding: 6px 0; white-space: pre-wrap; }
   #pano { width: 100%; height: 360px; border-radius: 8px; overflow: hidden; background: #0f172a; }
-  .pano-note { font-size: .8rem; color: #b45309; margin-top: 6px; }
+  .pano-note { font-size: .8rem; color: #64748b; margin-top: 6px; }
+  .pano-note a { color: #2563eb; text-decoration: none; }
+  .gallery { position: relative; }
+  .gallery .main { width: 100%; height: 360px; border-radius: 8px; overflow: hidden; background: #0f172a; display: flex; align-items: center; justify-content: center; }
+  .gallery .main img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
+  .gallery .nav { position: absolute; top: 180px; transform: translateY(-50%); width: 38px; height: 38px; border-radius: 50%; border: none; background: rgba(15,23,42,.55); color: #fff; font-size: 1.3rem; cursor: pointer; }
+  .gallery .nav:hover { background: rgba(15,23,42,.8); }
+  .gallery .prev { left: 10px; } .gallery .next { right: 10px; }
+  .gallery .counter { position: absolute; bottom: 10px; right: 10px; background: rgba(15,23,42,.6); color: #fff; font-size: .78rem; padding: 3px 9px; border-radius: 999px; }
+  .media-wrap { position: relative; }
+  .mode-btn { position: absolute; top: 10px; right: 10px; z-index: 5; padding: 6px 12px; border: none; border-radius: 999px; background: rgba(255,255,255,.92); color: #1e3a8a; font-weight: bold; font-size: .85rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.25); font-family: inherit; }
+  .mode-btn:hover { background: #fff; color: #2563eb; }
+  .mode-btn.off { color: #64748b; }
+  .thumbs { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; padding-bottom: 2px; }
+  .thumbs img { width: 64px; height: 46px; object-fit: cover; border-radius: 5px; cursor: pointer; opacity: .55; border: 2px solid transparent; flex: none; }
+  .thumbs img.active { opacity: 1; border-color: #2563eb; }
+  .no-media { height: 360px; border-radius: 8px; background: #f1f5f9; border: 1px dashed #cbd5e1; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #94a3b8; gap: 6px; }
+  .no-media .ic { font-size: 2.2rem; }
+  .card { padding: 0; overflow: hidden; }
+  .card .body { padding: 14px 18px 16px; }
+  .card .cover { height: 130px; background: linear-gradient(135deg, #e0e7ff, #f1f5f9); display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 1.8rem; }
+  .card .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tag.photo { background: #e0f2fe; color: #0369a1; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
 
   .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin-top: 14px; }
@@ -189,7 +211,7 @@
         <svg class="floor" id="dMap" viewBox="0 0 1000 600"></svg>
       </div>
       <div>
-        <div id="pano"></div>
+        <div id="mediaBox"></div>
         <div class="pano-note" id="panoNote"></div>
       </div>
     </div>
@@ -362,15 +384,21 @@ function renderList() {
   if (!list.length) { $("grid").innerHTML = '<div class="empty">沒有符合條件的空間</div>'; return; }
   $("grid").innerHTML = list.map(r => `
     <div class="card ${r.in_use ? "is-busy" : ""}" onclick="openDetail(${r.id})">
+      <div class="cover">${r.photos && r.photos.length
+        ? `<img src="${esc(r.photos[0])}" alt="${esc(r.room_code)} 實景照片" loading="lazy" referrerpolicy="no-referrer">`
+        : "🏫"}</div>
+      <div class="body">
       <div class="code">${esc(r.room_code)}</div>
       <div class="type">${esc(r.room_type || r.name)}</div>
       <div class="tags">
         ${statusTag(r)}
         <span class="tag">${esc(r.building || "—")} ${esc(floorLabel(r.floor))}</span>
         ${r.capacity ? `<span class="tag">👥 ${r.capacity} 人</span>` : ""}
+        ${r.photos && r.photos.length ? `<span class="tag photo">📷 ${r.photos.length} 張照片</span>` : ""}
         ${r.has_panorama ? '<span class="tag pano">360° 實景</span>' : ""}
         ${r.today_courses ? `<span class="tag course">📚 今日 ${r.today_courses} 堂課</span>` : ""}
         ${r.today_count ? `<span class="tag today">今日 ${r.today_count} 筆預約</span>` : ""}
+      </div>
       </div>
     </div>`).join("");
 }
@@ -522,15 +550,84 @@ function openDetail(id) {
   $("dActions").innerHTML = actions;
   $("detailModal").classList.add("show");
 
-  const url = r.has_panorama ? `/api/spaces/${r.id}/panorama?t=${Date.now()}` : "/spaces/sample-panorama.jpg";
-  $("panoNote").textContent = r.has_panorama ? "拖曳畫面可 360° 環顧，滾輪縮放" : "※ 此空間尚未上傳實景照片，目前顯示的是示範全景";
+  photoIdx = 0;
+  showMedia(r, r.photos && r.photos.length ? "photos" : "pano");
+}
+
+// ---------------- 實景照片／360 全景 ----------------
+let photoIdx = 0;
+
+function showMedia(r, mode) {
   if (viewer) { viewer.destroy(); viewer = null; }
+  if (mode === "photos" && r.photos && r.photos.length) return renderGallery(r);
+  if (mode === "pano") return renderPano(r);
+  return renderPano(r);   // 沒有照片的教室直接顯示 360°（實景或示範全景）
+}
+
+// 右上角切換鈕：照片 ⇄ 360°
+function modeButton(r, to) {
+  if (to === "photos" && !(r.photos && r.photos.length)) return "";
+  return to === "pano"
+    ? `<button class="mode-btn" data-to="pano" title="切換到 360° 全景">🌐 360°</button>`
+    : `<button class="mode-btn" data-to="photos" title="切換回實景照片">📷 照片</button>`;
+}
+
+function bindModeButton(r) {
+  const b = $("mediaBox").querySelector(".mode-btn");
+  if (b) b.addEventListener("click", () => showMedia(r, b.dataset.to));
+}
+
+function renderPano(r) {
+  // 有上傳實景就顯示實景，沒有就顯示示範全景
+  const url = r.has_panorama ? `/api/spaces/${r.id}/panorama?t=${Date.now()}` : "/spaces/sample-panorama.jpg";
+  $("mediaBox").innerHTML = `<div class="media-wrap"><div id="pano"></div>${modeButton(r, "photos")}</div>`;
+  bindModeButton(r);
+  $("panoNote").textContent = r.has_panorama
+    ? "拖曳畫面可 360° 環顧，滾輪縮放"
+    : "※ 此空間尚未上傳 360° 實景，目前顯示的是示範全景（拖曳可環顧）";
+  if (typeof pannellum === "undefined") {
+    $("pano").innerHTML = '<div class="no-media" style="border:none;background:none"><span class="ic">🌐</span>無法載入 360 檢視器，請確認網路連線</div>';
+    return;
+  }
   viewer = pannellum.viewer("pano", {
     type: "equirectangular", panorama: url, autoLoad: true, hfov: 100,
     showFullscreenCtrl: true, autoRotate: -2,
     strings: { loadingLabel: "載入中…", loadButtonLabel: "點擊載入全景", genericWebGLError: "您的瀏覽器不支援 WebGL" },
   });
 }
+
+function renderGallery(r) {
+  const n = r.photos.length;
+  photoIdx = (photoIdx + n) % n;
+  const src = r.photos[photoIdx];
+  $("mediaBox").innerHTML = `
+    <div class="gallery">
+      <div class="main"><img src="${esc(src)}" alt="${esc(r.room_code)} 實景照片 ${photoIdx + 1}" referrerpolicy="no-referrer" title="點擊開啟原圖"></div>
+      ${n > 1 ? `<button class="nav prev" aria-label="上一張">‹</button><button class="nav next" aria-label="下一張">›</button>` : ""}
+      <span class="counter">${photoIdx + 1} / ${n}</span>
+      ${modeButton(r, "pano")}
+    </div>
+    ${n > 1 ? `<div class="thumbs">${r.photos.map((p, i) => `<img src="${esc(p)}" data-i="${i}" class="${i === photoIdx ? "active" : ""}" loading="lazy" referrerpolicy="no-referrer" alt="">`).join("")}</div>` : ""}`;
+  const box = $("mediaBox");
+  box.querySelector(".main img").addEventListener("click", () => window.open(src, "_blank", "noopener"));
+  bindModeButton(r);
+  const prev = box.querySelector(".prev"), next = box.querySelector(".next");
+  if (prev) prev.addEventListener("click", () => { photoIdx--; renderGallery(r); });
+  if (next) next.addEventListener("click", () => { photoIdx++; renderGallery(r); });
+  box.querySelectorAll(".thumbs img").forEach(t => t.addEventListener("click", () => { photoIdx = +t.dataset.i; renderGallery(r); }));
+  $("panoNote").innerHTML = r.photo_page
+    ? `照片來源：<a href="${esc(r.photo_page)}" target="_blank" rel="noopener">管理學院網站・教室空間</a>`
+    : "";
+}
+
+// 詳細資訊開啟時，可用鍵盤左右鍵切換照片
+document.addEventListener("keydown", e => {
+  if (!detailId || !$("detailModal").classList.contains("show")) return;
+  const r = ROOMS.find(x => x.id === detailId);
+  if (!r || !r.photos || r.photos.length < 2 || !$("mediaBox").querySelector(".gallery")) return;
+  if (e.key === "ArrowLeft") { photoIdx--; renderGallery(r); }
+  if (e.key === "ArrowRight") { photoIdx++; renderGallery(r); }
+});
 
 async function loadWeek() {
   if (!detailId) return;
