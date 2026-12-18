@@ -1,4 +1,5 @@
 import os
+import secrets
 from pathlib import Path
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -18,10 +19,15 @@ if not DB_URL:
 app = FastAPI(title="管院空間與教學資源整合系統")
 
 # 啟用 Session（讓登入狀態可以跨首頁與三個模組共享）
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=os.getenv("SESSION_SECRET_KEY", "ncnu-ibs-secret-key-2026")
-)
+# 金鑰從 .env 的 SESSION_SECRET_KEY 讀取，不寫在程式碼裡（否則任何人都能偽造登入狀態）。
+# 沒有設定時改用每次啟動隨機產生的金鑰：網站照常運作，只是伺服器重開後所有人要重新登入。
+SESSION_SECRET_KEY = os.getenv("SESSION_SECRET_KEY", "").strip()
+if not SESSION_SECRET_KEY:
+    SESSION_SECRET_KEY = secrets.token_hex(32)
+    print("[提醒] .env 沒有設定 SESSION_SECRET_KEY，已改用臨時金鑰（伺服器重開後需重新登入）。")
+    print('       產生方式：py -c "import secrets; print(secrets.token_hex(32))"，把結果填進 .env')
+
+app.add_middleware(SessionMiddleware, secret_key=SESSION_SECRET_KEY)
 
 # 自動偵測 templates 資料夾位置（支援放在 app/ 內或專案最外層）
 BASE_DIR = Path(__file__).resolve().parent
@@ -29,8 +35,6 @@ TEMPLATE_DIR = BASE_DIR / "templates" if (BASE_DIR / "templates").exists() else 
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 
 
-def get_conn():
-    return psycopg2.connect(DB_URL, cursor_factory=RealDictCursor)
 
 
 # ---------------------------------------------------------------------------

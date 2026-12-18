@@ -232,12 +232,15 @@ def create_booking(data: BookingIn, request: Request):
 @router.get("/api/bookings")
 def list_bookings():
     with get_conn() as conn, conn.cursor() as cur:
+        # 1. 取得所有借用紀錄
         cur.execute(
             """
             SELECT b.*,
                    COALESCE(r.room_code, '僅借物品') AS room_code,
                    u.name AS user_name,
-                   COALESCE(array_agg(bi.item_name) FILTER (WHERE bi.item_name IS NOT NULL), '{}') AS items
+                   COALESCE(array_agg(bi.item_name) FILTER (WHERE bi.item_name IS NOT NULL), '{}') AS items,
+                   'booking' AS source,
+                   NULL::TEXT AS title
             FROM bookings b
             LEFT JOIN rooms r ON b.room_id = r.id
             JOIN users u ON b.user_id = u.id
@@ -246,7 +249,45 @@ def list_bookings():
             ORDER BY b.id DESC
             """
         )
-        return cur.fetchall()
+        bookings = list(cur.fetchall())
+
+        # 2. 取得模組三所有「已排定」的課程，合併進紀錄表
+        courses = []
+        try:
+            cur.execute(
+                """
+                SELECT c.id, c.course_name, c.course_date, c.repeat_until,
+                       c.start_time, c.end_time, r.room_code, u.name AS teacher_name
+                FROM courses c
+                JOIN rooms r ON c.assigned_room_id = r.id
+                JOIN users u ON c.teacher_id = u.id
+                WHERE c.status = 'assigned'
+                ORDER BY c.course_date DESC, c.start_time ASC
+                """
+            )
+            for c in cur.fetchall():
+                date_str = str(c["course_date"])
+                if c["repeat_until"] and c["repeat_until"] != c["course_date"]:
+                    date_str = f"{c['course_date']} ～ {c['repeat_until']} (每週)"
+                courses.append({
+                    "id": f"C-{c['id']}",
+                    "room_code": c["room_code"],
+                    "user_id": None,
+                    "user_name": c["teacher_name"],
+                    "booking_date": date_str,
+                    "start_time": c["start_time"],
+                    "end_time": c["end_time"],
+                    "items": [],
+                    "status": "course",
+                    "source": "course",
+                    "title": c["course_name"],
+                    "review_comment": None,
+                })
+        except Exception:
+            # 若 courses 資料表尚未建立則略過
+            pass
+
+        return bookings + courses
 
 
 @router.post("/api/bookings/{booking_id}/cancel")

@@ -93,10 +93,22 @@
             <button class="b b-ok" name="action" value="enable">重新啟用</button>
           </form>
           {% endif %}
+          <div style="display:flex;gap:6px">
           <form method="post" action="/admin/users/{{ r.id }}/reset-password">
             <input type="hidden" name="back" value="{{ status }}">
             <button class="b b-gray" onclick="return confirm('確定要重設 {{ r.username }} 的密碼？')">重設密碼</button>
           </form>
+          {% if r.id != user.id %}
+          <form method="post" action="/admin/users/{{ r.id }}/delete" class="del-form"
+                data-username="{{ r.username }}" data-bookings="{{ r.booking_count }}" data-courses="{{ r.course_count }}">
+            <input type="hidden" name="back" value="{{ status }}">
+            <button class="b b-no">刪除帳號</button>
+          </form>
+          {% endif %}
+          </div>
+          {% if r.booking_count or r.course_count %}
+          <div class="note">借用 {{ r.booking_count }} 筆・課程 {{ r.course_count }} 門</div>
+          {% endif %}
         </div>
       </td>
     </tr>
@@ -106,5 +118,17 @@
     <div class="empty">{% if status == 'pending' %}目前沒有待審核的帳號 🎉{% else %}沒有符合的帳號{% endif %}</div>
   {% endif %}
 </div>
+<script>
+  // 刪除前確認，並告知會一起刪除的借用紀錄與課程
+  document.querySelectorAll(".del-form").forEach(f => f.addEventListener("submit", e => {
+    const { username, bookings, courses } = f.dataset;
+    let msg = `確定要刪除帳號「${username}」？此動作無法復原。`;
+    const extra = [];
+    if (+bookings) extra.push(`${bookings} 筆借用紀錄`);
+    if (+courses) extra.push(`${courses} 門課程（含志願與選課名單）`);
+    if (extra.length) msg += `\n\n將一併刪除：${extra.join("、")}`;
+    if (!confirm(msg)) e.preventDefault();
+  }));
+</script>
 </body>
 </html>

@@ -15,6 +15,7 @@ import io
 import math
 import os
 import re
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -32,7 +33,7 @@ router = APIRouter()
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = BASE_DIR / "templates" if (BASE_DIR / "templates").exists() else BASE_DIR.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
-SAMPLE_PANORAMA = BASE_DIR / "static" / "spaces" / "sample_panorama.jpg"
+SAMPLE_PANORAMA = BASE_DIR / "static" / "spaces" / "sample_panorama.jpg"   # 尚未上傳實景時的示範全景
 
 # 平面圖
 # - 管理學院各樓層使用管院官方樓層導覽圖（https://cm.ncnu.edu.tw/p/406-1066-39100,r1554.php）
@@ -99,12 +100,150 @@ OFFICIAL_POSITIONS = {
     "管406": (4351, 1716, 218, 367),
     "管405": (4119, 1716, 224, 367),
 }
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_PANORAMA_WIDTH = 4096  # 超過多數手機 WebGL 的貼圖上限會無法顯示，上傳時自動縮小
 
 
+# 管院官網「教室空間」的實景照片（https://cm.ncnu.edu.tw/p/403-1066-1366-1.php）
+# room_code: (官網頁面編號, [照片路徑])；照片直接從學校網站載入，與平面圖相同
+PHOTO_BASE = "https://cm.ncnu.edu.tw/var/file/66/1066/pictures/"
+PHOTO_PAGE = "https://cm.ncnu.edu.tw/p/406-1066-{page},r1366.php?Lang=zh-tw"
+OFFICIAL_PHOTOS = {
+    "管B11": (31715, [
+        "711/m/mczh-tw1920x1080_large11247_47150506266.jpg",
+        "711/m/mczh-tw1920x1080_large11248_882701006266.jpg",
+        "711/m/mczh-tw1920x1080_large9278_924766158508.jpg",
+        "711/m/mczh-tw1920x1080_large9292_329029897559.jpg",
+        "711/m/mczh-tw1920x1080_large9293_971984397560.jpg",
+        "711/m/mczh-tw1920x1080_large9294_302826597560.jpg",
+    ]),
+    "管B15": (31716, [
+        "779/m/mczh-tw700x700_large9279_468934861973.jpg",
+        "779/m/mczh-tw700x700_large9285_616011496670.jpg",
+        "779/m/mczh-tw700x700_large9286_876066596670.jpg",
+        "779/m/mczh-tw700x700_large9287_188167196670.jpg",
+    ]),
+    "管112": (31717, [
+        "324/m/mczh-tw700x700_large9280_705941062113.jpg",
+        "324/m/mczh-tw700x700_large9288_976611596779.jpg",
+        "324/m/mczh-tw700x700_large9289_610427996779.jpg",
+        "324/m/mczh-tw700x700_large9290_180242596779.jpg",
+    ]),
+    "管115": (31722, [
+        "924/m/mczh-tw700x700_large9281_186602496195.jpg",
+        "924/m/mczh-tw700x700_large9282_766450796196.jpg",
+        "924/m/mczh-tw700x700_large9283_518807596196.jpg",
+        "924/m/mczh-tw700x700_large9284_586734196196.jpg",
+    ]),
+    "管213": (31723, [
+        "93/m/mczh-tw700x700_large9295_372750997698.jpg",
+        "93/m/mczh-tw700x700_large9296_477438697698.jpg",
+        "93/m/mczh-tw700x700_large9297_701561597698.jpg",
+        "93/m/mczh-tw700x700_large9298_269705797698.jpg",
+    ]),
+    "管215": (32059, [
+        "168/m/mczh-tw700x700_large9398_609797856720.jpg",
+        "168/m/mczh-tw700x700_large9399_879123556721.jpg",
+        "168/m/mczh-tw700x700_large9400_13303656721.jpg",
+        "168/m/mczh-tw700x700_large9401_612451956721.jpg",
+        "168/m/mczh-tw700x700_large9402_600302656721.jpg",
+        "168/m/mczh-tw700x700_large9403_288500556721.jpg",
+        "168/m/mczh-tw700x700_large9404_326750656721.jpg",
+    ]),
+    "管226": (32060, [
+        "241/m/mczh-tw700x700_large9405_738193656931.jpg",
+        "241/m/mczh-tw700x700_large9406_921381156931.jpg",
+        "241/m/mczh-tw700x700_large9407_530459056931.jpg",
+        "241/m/mczh-tw700x700_large9408_991230456931.jpg",
+    ]),
+    "管228": (32061, [
+        "806/m/mczh-tw700x700_large9409_960589058189.jpg",
+        "806/m/mczh-tw700x700_large9410_633705558189.jpg",
+        "806/m/mczh-tw700x700_large9411_613317258189.jpg",
+        "806/m/mczh-tw700x700_large9412_417170758189.jpg",
+    ]),
+    "管241": (32062, [
+        "802/m/mczh-tw700x700_large9413_1822660694.jpg",
+        "802/m/mczh-tw700x700_large9414_24635060694.jpg",
+        "802/m/mczh-tw700x700_large9415_177105660694.jpg",
+    ]),
+    "管260": (32063, [
+        "634/m/mczh-tw700x700_large9416_760983960844.jpg",
+        "634/m/mczh-tw700x700_large9417_320867960844.jpg",
+        "634/m/mczh-tw700x700_large9418_599045560844.jpg",
+        "634/m/mczh-tw700x700_large9419_51987160845.jpg",
+        "634/m/mczh-tw700x700_large9420_638006560845.jpg",
+    ]),
+    "管268": (32064, [
+        "965/m/mczh-tw700x700_large9421_91193961010.jpg",
+        "965/m/mczh-tw700x700_large9422_269912661011.jpg",
+        "965/m/mczh-tw700x700_large9423_932644161011.jpg",
+        "965/m/mczh-tw700x700_large9424_230805861011.jpg",
+        "965/m/mczh-tw700x700_large9425_155008161011.jpg",
+        "965/m/mczh-tw700x700_large9426_847140061011.jpg",
+    ]),
+    "管312": (32066, [
+        "800/m/mczh-tw700x700_large9432_880830761811.jpg",
+        "800/m/mczh-tw700x700_large9433_395847661811.jpg",
+        "800/m/mczh-tw700x700_large9434_377554161811.jpg",
+        "800/m/mczh-tw700x700_large9435_779694661812.jpg",
+        "800/m/mczh-tw700x700_large9436_837484261812.jpg",
+    ]),
+    "管371": (32067, [
+        "347/m/mczh-tw700x700_large9437_607455562255.jpg",
+        "347/m/mczh-tw700x700_large9438_755342862255.jpg",
+        "347/m/mczh-tw700x700_large9439_429627662255.jpg",
+        "347/m/mczh-tw700x700_large9440_369410662255.jpg",
+        "347/m/mczh-tw700x700_large9441_498965762255.jpg",
+        "347/m/mczh-tw700x700_large9442_876238062255.jpg",
+    ]),
+    "管427": (32068, [
+        "471/m/mczh-tw700x700_large9443_570950462363.jpg",
+        "471/m/mczh-tw700x700_large9444_792584862364.jpg",
+        "471/m/mczh-tw700x700_large9445_922714962364.jpg",
+        "471/m/mczh-tw700x700_large9446_676634062364.jpg",
+    ]),
+    "管443": (32069, [
+        "850/m/mczh-tw700x700_large9447_238593762621.jpg",
+        "850/m/mczh-tw700x700_large9448_21735762621.jpg",
+        "850/m/mczh-tw700x700_large9449_255406762621.jpg",
+        "850/m/mczh-tw700x700_large9450_617665862621.jpg",
+        "850/m/mczh-tw700x700_large9451_658361762621.jpg",
+    ]),
+    "管457": (32070, [
+        "362/m/mczh-tw700x700_large9452_705377262732.jpg",
+        "362/m/mczh-tw700x700_large9453_320808762732.jpg",
+        "362/m/mczh-tw700x700_large9454_426146962733.jpg",
+        "362/m/mczh-tw700x700_large9455_754542262733.jpg",
+        "362/m/mczh-tw700x700_large9456_497220962733.jpg",
+    ]),
+    "管255": (32204, [
+        "376/m/mczh-tw700x700_large9465_185289213333.jpg",
+    ]),
+    "管352": (32205, [
+        "118/m/mczh-tw700x700_large9466_813178113484.jpg",
+    ]),
+}
+
+
+def official_photos(room_code: str) -> dict:
+    page, files = OFFICIAL_PHOTOS.get(room_code, (None, []))
+    return {
+        "photos": [PHOTO_BASE + f for f in files],
+        "photo_page": PHOTO_PAGE.format(page=page) if page else None,
+    }
+
+
+@contextmanager
 def get_conn():
-    return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+    """取得資料庫連線：區塊正常結束就 commit、發生例外就 rollback，最後一定關閉連線。
+    用法不變：with get_conn() as conn, conn.cursor() as cur: ..."""
+    conn = psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def require_admin(request: Request):
@@ -273,11 +412,6 @@ def spaces_page(request: Request):
     )
 
 
-@router.get("/spaces/sample-panorama.jpg")
-def sample_panorama():
-    return FileResponse(SAMPLE_PANORAMA, media_type="image/jpeg")
-
-
 # ---------------------------------------------------------------------------
 # 查詢 API（不須登入）
 # ---------------------------------------------------------------------------
@@ -356,6 +490,11 @@ def now_params() -> dict:
     return {"today": now.date(), "now": now.time().replace(microsecond=0)}
 
 
+@router.get("/spaces/sample-panorama.jpg")
+def sample_panorama():
+    return FileResponse(SAMPLE_PANORAMA, media_type="image/jpeg")
+
+
 @router.get("/api/spaces")
 def list_spaces(
     building: Optional[str] = None,
@@ -383,7 +522,10 @@ def list_spaces(
         sql = build_list_sql(courses_ready(cur)) + (" WHERE " + " AND ".join(where) if where else "") \
             + " ORDER BY (r0.building <> '管理學院'), r0.building, r0.floor, r0.room_code"
         cur.execute(sql, params)
-        return cur.fetchall()
+        rows = cur.fetchall()
+    for r in rows:
+        r.update(official_photos(r["room_code"]))
+    return rows
 
 
 @router.get("/api/spaces/meta")
@@ -416,6 +558,7 @@ def get_space(room_id: int):
         row = cur.fetchone()
     if not row:
         raise HTTPException(404, "找不到該空間")
+    row.update(official_photos(row["room_code"]))
     return row
 
 
@@ -572,7 +715,7 @@ async def upload_panorama(room_id: int, request: Request, file: UploadFile = Fil
     require_admin(request)
     raw = await file.read()
     if len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "檔案太大（上限 15MB）")
+        raise HTTPException(413, "檔案太大（上限 5MB），請先壓縮圖片或降低解析度後再上傳")
     try:
         from PIL import Image
         img = Image.open(io.BytesIO(raw))
