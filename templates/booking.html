@@ -718,9 +718,11 @@
           const res = await fetch("/api/rooms");
           if (!res.ok) throw new Error("無法載入空間清單");
           const rooms = await res.json();
-          select.innerHTML = rooms
-            .map(r => `<option value="${escapeHtml(r.room_code)}">${escapeHtml(r.room_code)} — ${escapeHtml(r.name)}</option>`)
-            .join("");
+          select.innerHTML =
+        `<option value="">— 僅借用物品（不借教室） —</option>` +
+        rooms
+          .map(r => `<option value="${escapeHtml(r.room_code)}">${escapeHtml(r.room_code)} — ${escapeHtml(r.name)}</option>`)
+          .join("");
           // 從模組一「預約借用此空間」連過來時（/booking?room=管457），自動選好該空間
           const wantRoom = new URLSearchParams(location.search).get("room");
           if (wantRoom && rooms.some(r => r.room_code === wantRoom)) select.value = wantRoom;
@@ -738,29 +740,33 @@
       const select = document.getElementById("roomSelect");
       const weekList = document.getElementById("weekList");
 
-      if (select && weekList && select.value) {
-        const weekRes = await fetch(`/api/week?room_code=${encodeURIComponent(select.value)}`);
-        const week = weekRes.ok ? await weekRes.json() : [];
-        weekList.innerHTML =
-          week.length
-            ? week.map(w => {
-                const subText = w.source === "course"
-                  ? `課程：${escapeHtml(w.title)}（${escapeHtml(w.user_name)}）`
-                  : `申請人：${escapeHtml(w.user_name)}`;
-                return `
-                  <li class="week-item">
-                    <div>
-                      <strong>${escapeHtml(w.booking_date)}</strong>
-                      <span style="color:#475569; margin-left:6px;">
-                        ${escapeHtml((w.start_time || "").slice(0, 5))} - ${escapeHtml((w.end_time || "").slice(0, 5))}
-                      </span>
-                      <div style="font-size:0.83rem; color:#64748b; margin-top:2px;">${subText}</div>
-                    </div>
-                    ${renderStatusBadge(w.status)}
-                  </li>`;
-              }).join("")
-            : `<li class="empty-state">本週尚無借用登記</li>`;
-      }
+      if (select && weekList) {
+    if (!select.value) {
+      weekList.innerHTML = `<li class="empty-state">目前為「僅借用物品」模式，無須查看教室課表。請在右側至少勾選一項器材後送出。</li>`;
+    } else {
+      const weekRes = await fetch(`/api/week?room_code=${encodeURIComponent(select.value)}`);
+      const week = weekRes.ok ? await weekRes.json() : [];
+      weekList.innerHTML =
+        week.length
+          ? week.map(w => {
+              const subText = w.source === "course"
+                ? `課程：${escapeHtml(w.title)}（${escapeHtml(w.user_name)}）`
+                : `申請人：${escapeHtml(w.user_name)}`;
+              return `
+                <li class="week-item">
+                  <div>
+                    <strong>${escapeHtml(w.booking_date)}</strong>
+                    <span style="color:#475569; margin-left:6px;">
+                      ${escapeHtml((w.start_time || "").slice(0, 5))} - ${escapeHtml((w.end_time || "").slice(0, 5))}
+                    </span>
+                    <div style="font-size:0.83rem; color:#64748b; margin-top:2px;">${subText}</div>
+                  </div>
+                  ${renderStatusBadge(w.status)}
+                </li>`;
+            }).join("")
+          : `<li class="empty-state">本週尚無借用登記</li>`;
+    }
+  }
 
       const listRes = await fetch("/api/bookings");
       ALL_BOOKINGS = listRes.ok ? await listRes.json() : [];
