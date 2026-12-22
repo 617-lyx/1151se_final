@@ -802,7 +802,7 @@
           const left = Object.fromEntries(now.items.map((x) => [x.name, x]));
           $("invBody").innerHTML = all.length ? all.map((it) => {
             const l = left[it.name];
-            return `<tr class="${it.active ? "" : "off"}" data-name="${esc(it.name)}">
+            return `<tr class="${it.active ? "" : "off"}" data-name="${esc(it.name)}" data-used="${it.used_count ? 1 : 0}">
               <td><b>${esc(it.name)}</b></td>
               <td><input type="number" class="total" min="0" max="999" value="${Number(it.total)}" aria-label="${esc(it.name)} 總數"></td>
               <td class="left">${it.active && l ? `${l.available} / ${l.total}${l.pending ? `<span class="hint">（${l.pending} 待審核）</span>` : ""}` : "—"}</td>
@@ -824,7 +824,13 @@
         const tr = btn.closest("tr"), name = tr.dataset.name, act = btn.dataset.inv;
         const total = Number(tr.querySelector(".total").value), note = tr.querySelector(".note").value;
         if (act !== "del" && (!Number.isInteger(total) || total < 0 || total > 999)) return UI.toast("總數請輸入 0～999 的整數", "warn");
-        if (act === "del" && !(await UI.confirm({ title: "停止出借", message: `確定要讓「${name}」停止出借嗎？\n有借用紀錄的器材會保留紀錄，之後可以恢復出借。`, okText: "確定", danger: true }))) return;
+        if (act === "del") {
+          const used = tr.dataset.used === "1";
+          const ok = await UI.confirm(used
+            ? { title: "停止出借", message: `確定要讓「${name}」停止出借嗎？\n這項器材有借用紀錄，紀錄會保留，之後可以按「恢復出借」再開放。`, okText: "停止出借", danger: true }
+            : { title: "刪除器材", message: `確定要刪除「${name}」嗎？\n這項器材沒有任何借用紀錄，刪除後無法復原。`, okText: "刪除", danger: true });
+          if (!ok) return;
+        }
         const restore = UI.busy(btn);
         try {
           if (act === "del") {

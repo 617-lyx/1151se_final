@@ -295,6 +295,8 @@
     "這筆借用目前沒有待處理的取消申請，請重新整理": "This booking has no pending cancellation request; refresh",
     "不同意取消時，請填寫說明讓申請人知道原因": "When declining, explain why so the requester knows",
     "撤回後借用維持已核准。": "The booking stays approved after you withdraw.",
+    "授課課表": "Teaching timetable", "只顯示你授課的課程，點選課程可查看詳細資訊。": "Shows only the courses you teach. Click one for details.",
+    "這一週沒有你授課的課程": "You have no classes this week", "這一週沒有已選的課程": "You have no enrolled classes this week", "節": "Period", "時間": "Time", "待排定": "Unscheduled",
     // 星期
     "星期一": "Monday", "星期二": "Tuesday", "星期三": "Wednesday", "星期四": "Thursday", "星期五": "Friday", "星期六": "Saturday", "星期日": "Sunday",
 
@@ -390,6 +392,8 @@
     "已儲存「": "Saved “", "已新增「": "Added “", "已刪除「": "Deleted “", "」已停止出借": "” withdrawn", "器材「": "Item “", "」已存在": "” already exists",
     "確定要讓「": "Withdraw “", "」停止出借嗎？": "” from lending?", "已儲存；注意目前有": "Saved. Note:", "個外借中，超過新的總數": "are out on loan, more than the new total",
     "（另有": "(plus", "取消原因：": "Reason for cancelling:", "管理員回覆：": "Admin reply:", "筆取消申請": "cancellation request(s)", "另有": "plus",
+    "（另有": "(plus", "刪除器材": "Delete item", "這項器材沒有任何借用紀錄，刪除後無法復原。": "This item has no booking history. Deleting it can't be undone.",
+    "這項器材有借用紀錄，紀錄會保留，之後可以按「恢復出借」再開放。": "This item has booking history. The records are kept, and you can restore it later.", "」停止出借嗎？": "” from lending?", "取消原因：": "Reason for cancelling:", "管理員回覆：": "Admin reply:", "筆取消申請": "cancellation request(s)", "另有": "plus",
     "這筆借用已經核准，取消需要管理員同意。送出後在管理員處理前，借用仍然有效。": "This booking is approved, so cancelling needs the admin's OK. It stays valid until the admin responds.",
     "管理員可以直接取消，原因會顯示給申請人。": "Admins can cancel directly; the reason is shown to the requester.", "不開放借用，請選擇其他教室": "can't be booked; choose another room", "選課人數上限需介於 1～": "The enrollment limit must be 1–", "，留空則以教室容量為準": "; leave blank to use room capacity",
     "人選課，上限不能低於": "enrolled; the limit can't be lower than", "目前已有": "There are already", "人，教室只能坐": "but the room only seats",
