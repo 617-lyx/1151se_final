@@ -93,11 +93,11 @@
 
     .grid-two {
       display: grid;
-      grid-template-columns: 360px 1fr;
+      grid-template-columns: 360px minmax(0, 1fr);
       gap: 20px;
       align-items: start;
     }
-    @media (max-width: 900px) { .grid-two { grid-template-columns: 1fr; } }
+    @media (max-width: 900px) { .grid-two { grid-template-columns: minmax(0, 1fr); } }
 
     .card {
       background: var(--card-bg);
@@ -131,7 +131,7 @@
     }
     .required { color: #b3261e; }
 
-    select, input[type="date"], input[type="time"], input[type="text"], textarea {
+    select, input[type="date"], input[type="time"], input[type="text"], input[type="number"], textarea {
       width: 100%;
       padding: 9px 12px;
       border: 1px solid #cfc7b4;
@@ -486,7 +486,7 @@
           </select>
           <span id="enrollSummary" class="enroll-summary"></span>
         </div>
-        <div class="hint" style="margin: -4px 0 10px;">只有已排定教室的課程開放選課；人數上限為排定教室的容量。</div>
+        <div class="hint" style="margin: -4px 0 10px;">只有已排定教室的課程開放選課；人數上限由老師設定，且不超過排定教室的容量。</div>
         <div id="enrollNotice"></div>
         <div id="enrollError" class="error-msg"></div>
         <div id="enrollMsg" class="success-msg"></div>
@@ -498,7 +498,7 @@
                 <th>授課老師</th>
                 <th>上課時間</th>
                 <th>教室</th>
-                <th>選課人數</th>
+                <th>選課人數 / 上限</th>
                 <th>選課</th>
               </tr>
             </thead>
@@ -670,6 +670,12 @@
             </div>
 
             <div class="form-group">
+              <label class="form-label" for="fLimit">選課人數上限</label>
+              <input type="number" id="fLimit" min="1" max="999" step="1" placeholder="不填則以教室容量為準" />
+              <div class="hint">如果超過排定教室的容量，實際上限會以教室容量為準。</div>
+            </div>
+
+            <div class="form-group">
               <label class="form-label" for="fNote">備註</label>
               <textarea id="fNote" maxlength="500"></textarea>
             </div>
@@ -714,7 +720,7 @@
                   <th>上課時間</th>
                   <th>教室志願</th>
                   <th>排定結果</th>
-                  <th>選課人數</th>
+                  <th>選課人數 / 上限</th>
                   <th>操作</th>
                 </tr>
               </thead>
@@ -741,6 +747,23 @@
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" id="rosterClose">關閉</button>
       </div>
+    </dialog>
+    {% endif %}
+
+    {% if user.role in ('teacher', 'admin') %}
+    <!-- 教師／管理員：修改選課人數上限 -->
+    <dialog id="limitDialog">
+      <form id="limitForm" novalidate>
+        <h3>修改選課人數上限</h3>
+        <div id="limitInfo" class="sub-text" style="margin-bottom: 12px;"></div>
+        <label class="form-label" for="limitInput">人數上限（不填則以教室容量為準）</label>
+        <input type="number" id="limitInput" min="1" max="999" step="1" />
+        <div id="limitError" class="error-msg"></div>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-ghost" id="limitCancel">取消</button>
+          <button type="submit" class="btn btn-primary" id="limitOk">儲存</button>
+        </div>
+      </form>
     </dialog>
     {% endif %}
 
@@ -1019,21 +1042,70 @@
       else if (btn.dataset.act === "delete") deleteCourse(course);
       else if (btn.dataset.act === "assign") openAssign(course);
       else if (btn.dataset.act === "roster") openRoster(course);
+      else if (btn.dataset.act === "limit") openLimit(course);
     });
 
     // ---------------- 教師／管理員：選課人數與名單 ----------------
-    // 人數上限 = 排定教室的容量；尚未排定教室時沒有上限可顯示
-    function renderSeats(c) {
+    // 實際上限（seat_limit）= 老師設定的上限與排定教室容量取較小者；null = 沒有上限
+    function seatText(c) {
       const count = Number(c.enrolled_count || 0);
-      let cap = "", over = false;
-      if (c.status === "assigned") {
-        cap = c.assigned_room_capacity == null ? " / 不限" : ` / ${Number(c.assigned_room_capacity)}`;
-        over = c.assigned_room_capacity != null && count > c.assigned_room_capacity;
+      if (c.seat_limit != null) return `${count} / ${Number(c.seat_limit)}`;
+      return c.status === "assigned" ? `${count} / 不限` : `${count}`;
+    }
+
+    function renderSeats(c) {
+      const over = c.seat_limit != null && Number(c.enrolled_count || 0) > c.seat_limit;
+      // 老師設的上限比教室能坐的還多：說明為什麼顯示的上限比較小
+      const capped = c.max_students != null && c.assigned_room_capacity != null && c.max_students > c.assigned_room_capacity;
+      return `<span class="${over ? "seat-full" : ""}">${seatText(c)} 人</span>` +
+        (over ? `<span class="sub-text seat-full">超過人數上限</span>` : "") +
+        (capped ? `<span class="sub-text" style="white-space: normal;">設定 ${Number(c.max_students)} 人，教室只能坐 ${Number(c.assigned_room_capacity)} 人</span>` : "") +
+        `<div>
+          <button class="btn btn-sm btn-ghost" data-act="roster" data-id="${Number(c.id)}">名單</button>
+          ${c.can_edit ? `<button class="btn btn-sm btn-ghost" data-act="limit" data-id="${Number(c.id)}">改上限</button>` : ""}
+        </div>`;
+    }
+
+    // 輸入框 → 上限數字；空白 = null（以教室容量為準），格式不對就丟出錯誤
+    function readLimit(input) {
+      if (input.validity.badInput) throw new Error("選課人數上限請輸入數字");
+      const v = input.value.trim();
+      if (!v) return null;
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1 || n > 999) throw new Error("選課人數上限請輸入 1～999 的整數");
+      return n;
+    }
+
+    let limitCourse = null;
+    function openLimit(c) {
+      limitCourse = c;
+      const room = c.status !== "assigned" ? "教室待排定"
+        : `教室 ${c.assigned_room_code} 容量 ${c.assigned_room_capacity == null ? "不限" : Number(c.assigned_room_capacity)}`;
+      $("limitInfo").textContent = `${c.course_name}：目前 ${Number(c.enrolled_count || 0)} 人選課，${room}`;
+      $("limitInput").value = c.max_students ?? "";
+      $("limitError").textContent = "";
+      $("limitDialog").showModal();
+      $("limitInput").select();
+    }
+
+    async function submitLimit(e) {
+      e.preventDefault();
+      const c = limitCourse;
+      $("limitError").textContent = "";
+      $("limitOk").disabled = true;
+      try {
+        const max_students = readLimit($("limitInput"));
+        const r = await api(`/api/schedule/courses/${Number(c.id)}/limit`, { method: "PUT", body: JSON.stringify({ max_students }) });
+        // 正在編輯同一門課時，表單裡的上限也要一起更新，否則存檔會蓋回舊值
+        if (editingId === c.id) $("fLimit").value = r.max_students ?? "";
+        $("limitDialog").close();
+        flashList(`已更新「${c.course_name}」的選課人數上限`);
+        await loadCourses();
+      } catch (err) {
+        $("limitError").textContent = err.message;
+      } finally {
+        $("limitOk").disabled = false;
       }
-      return `<span class="${over ? "seat-full" : ""}">${count}${cap} 人</span>` +
-        (over ? `<span class="sub-text seat-full">超過教室容量</span>` : "") +
-        (c.status !== "assigned" && count ? `<span class="sub-text">教室待排定</span>` : "") +
-        `<div><button class="btn btn-sm btn-ghost" data-act="roster" data-id="${Number(c.id)}">名單</button></div>`;
     }
 
     function formatDateTime(value) {
@@ -1050,9 +1122,7 @@
       $("rosterDialog").showModal();
       try {
         const r = await api(`/api/schedule/courses/${Number(c.id)}/enrollments`);
-        const seats = c.status !== "assigned"
-          ? `${Number(r.enrolled_count)} 人（教室待排定）`
-          : `${Number(r.enrolled_count)} / ${r.room_capacity == null ? "不限" : Number(r.room_capacity)}`;
+        const seats = seatText({ ...r, status: c.status }) + " 人" + (c.status !== "assigned" ? "（教室待排定）" : "");
         $("rosterInfo").textContent = `授課老師：${c.teacher_name}　選課人數：${seats}`;
         $("rosterBody").innerHTML = r.students.length
           ? r.students.map((s, i) => `
@@ -1133,6 +1203,7 @@
         const p = c.preferences.find(x => x.rank === i);
         $(`fPref${i}`).value = p ? String(p.room_id) : "";
       }
+      $("fLimit").value = c.max_students ?? "";
       $("fNote").value = c.note || "";
       $("formTitle").textContent = `編輯課程 #${Number(c.id)}`;
       $("btnSubmit").textContent = "儲存修改";
@@ -1164,6 +1235,7 @@
         repeat_until: repeat ? ($("fUntil").value || null) : null,
         preferences: prefs,
         department: $("fDept").value || null,
+        max_students: readLimit($("fLimit")),
         note: $("fNote").value.trim() || null
       };
       if (!body.course_name) throw new Error("課程名稱不可空白");
@@ -1585,7 +1657,7 @@
     }
 
     function enrollSeatText(c) {
-      const cap = c.room_capacity == null ? "不限" : Number(c.room_capacity);
+      const cap = c.seat_limit == null ? "不限" : Number(c.seat_limit);
       const full = c.is_full && !c.is_enrolled;
       return `<span class="${full ? "seat-full" : ""}">${Number(c.enrolled_count)} / ${cap}</span>` +
              (full ? `<span class="sub-text seat-full">已額滿</span>` : "");
@@ -1804,7 +1876,7 @@
       const room = c.status === "assigned"
         ? `${escapeHtml(c.assigned_room_code)}${c.assigned_room_name ? `（${escapeHtml(c.assigned_room_name)}）` : ""}`
         : `<span class="status-badge status-pending">教室待排定</span>`;
-      const cap = c.room_capacity == null ? "不限" : Number(c.room_capacity);
+      const cap = c.seat_limit == null ? "不限" : Number(c.seat_limit);
       $("myEvTitle").textContent = c.course_name;
       $("myEvBody").innerHTML =
         row("授課老師", escapeHtml(c.teacher_name)) +
@@ -2067,6 +2139,8 @@
         $("repeatBox").style.display = $("fRepeat").checked ? "block" : "none";
       });
       $("courseForm").addEventListener("submit", submitForm);
+      $("limitForm").addEventListener("submit", submitLimit);
+      $("limitCancel").addEventListener("click", () => $("limitDialog").close());
       $("rosterClose").addEventListener("click", () => $("rosterDialog").close());
       $("btnCancelEdit").addEventListener("click", resetForm);
       $("listStatus").addEventListener("change", renderCourses);
