@@ -71,3 +71,13 @@ CREATE TABLE IF NOT EXISTS course_limits (
     course_id    INT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
     max_students INT NOT NULL CHECK (max_students >= 1)
 );
+
+-- 單次停課：某門課的某一次上課（class_date）停課；教室仍保留，刪除該筆 = 恢復上課
+CREATE TABLE IF NOT EXISTS course_cancellations (
+    course_id    INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    class_date   DATE NOT NULL,
+    reason       VARCHAR(200),
+    cancelled_by INT REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (course_id, class_date)
+);

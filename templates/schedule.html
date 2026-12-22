@@ -426,6 +426,12 @@
     .pg-ev.pending { background: #efebe0; border-left-color: #9c968a; }
     .pg-ev.unassignable { background: #f3f1ec; border-left-color: #c0392b; }
     .pg-ev.conflict { background: #f7e6e4; border-left-color: #b3261e; }
+    .pg-ev.cancelled { background: repeating-linear-gradient(45deg, #f3f1ec 0 6px, #e7e2d6 6px 12px); border-left-color: #736e62; }
+    .pg-ev.cancelled b { text-decoration: line-through; color: #736e62; }
+    .off-tag { display: inline-block; align-self: flex-start; padding: 0 6px; background: #1f2622; color: #fff !important; font-size: .7rem !important; line-height: 1.6; border-radius: 2px; }
+    .lg-cancelled { background: repeating-linear-gradient(45deg, #f3f1ec 0 4px, #cfc7b4 4px 8px); }
+    .fc .fc-event.ev-cancelled .ev-name { text-decoration: line-through; }
+    .off-box { border-color: #cfc7b4; background: #f3f1ec; color: #3a3832; }
     .pg-ev.changed { outline: 2px dashed #c0702a; outline-offset: -2px; }
     .pg-empty { margin-top: 10px; color: var(--muted); font-size: .88rem; }
     .cal-wrap { position: relative; }
@@ -455,6 +461,7 @@
                           padding: 0; border: none; background: none; text-align: center; font-size: 8.5pt; }
       #printArea .pg-ev b, #printArea .pg-ev span { display: block; }
       #printArea .pg-ev span { color: #000; font-size: 7.5pt; }
+      #printArea .pg-ev .off-tag { align-self: center; padding: 0; background: none; color: #000 !important; font-weight: 700; }
       #printArea .pg-ev.changed { outline: none; }
       #printArea .pg-ev + .pg-ev { border-top: 1px dashed #777; margin-top: .6mm; padding-top: .6mm; }
       #printArea tr { break-inside: avoid; }
@@ -567,9 +574,11 @@
           <span><i class="lg lg-assigned"></i>已選課程</span>
           <span><i class="lg lg-pending"></i>教室待排定</span>
           <span><i class="lg lg-conflict"></i>與其他已選課程時間衝突</span>
+          <span><i class="lg lg-cancelled"></i>停課</span>
           <span><i class="lg" style="outline: 2px dashed #c0702a; outline-offset: -2px; background: #fff;"></i>此課程已異動（時間或教室改變）</span>
         </div>
         <div class="hint" style="margin: -4px 0 10px;">只顯示你已選的課程，點選課程可查看詳細資訊或退選。</div>
+        <div id="myCancelled"></div>
         <div id="myAlerts"></div>
         <div id="myCalError" class="error-msg"></div>
         <div id="myGrid" class="pgrid-wrap"></div>
@@ -631,6 +640,7 @@
           <span><i class="lg lg-pending"></i>待排定（顯示第一志願）</span>
           <span><i class="lg lg-unassignable"></i>志願皆衝突，無法排定</span>
           <span><i class="lg lg-conflict"></i>時間衝突（教室／老師／借用重疊）</span>
+          <span><i class="lg lg-cancelled"></i>停課（點選課程可停課或恢復）</span>
         </div>
         {% if user.role == 'admin' %}
         <div class="hint" style="margin: -4px 0 10px;">管理員可以直接拖曳課程改日期與節次，或拖曳課程下緣調整節數，放開後會自動對齊節次並立即存檔。</div>
@@ -651,6 +661,8 @@
       <h3 id="evTitle"></h3>
       <div id="evBody" class="ev-body"></div>
       <div class="dialog-actions">
+        <button type="button" class="btn btn-drop" id="evCancelClass">這次停課</button>
+        <button type="button" class="btn btn-ack" id="evRestoreClass">恢復上課</button>
         <button type="button" class="btn btn-ghost" id="evClose">關閉</button>
       </div>
     </dialog>
@@ -1392,11 +1404,11 @@
       });
       const block = ({ ev, idx }) => {
         const c = ev.course;
-        const cls = [kindOf ? kindOf(ev) : "", c.changed ? "changed" : ""].join(" ");
+        const cls = [kindOf ? kindOf(ev) : "", c.changed ? "changed" : "", ev.cancelled ? "cancelled" : ""].join(" ");
         const sub = [roomOf ? roomOf(ev) : "", c.teacher_name].filter(Boolean).join("・");
         const tag = clickable ? "button" : "div";
         return `<${tag} ${clickable ? 'type="button"' : ""} class="pg-ev ${cls}" data-ev="${idx}" title="${escapeHtml(c.course_name)}">
-                  <b>${escapeHtml(c.course_name)}</b><span>${escapeHtml(sub)}</span></${tag}>`;
+                  ${ev.cancelled ? `<span class="off-tag">停課</span>` : ""}<b>${escapeHtml(c.course_name)}</b><span>${escapeHtml(sub)}</span></${tag}>`;
       };
       const head = days.map(d => `<th class="${localDateStr(d) === today ? "today" : ""}">星期${WEEKDAYS[d.getDay()]}<small>${d.getMonth() + 1}/${d.getDate()}</small></th>`).join("");
       const body = PERIODS.map((p, i) => `<tr><th class="pg-code">${p.code}</th><td class="pg-time">${p.start}<br>${p.end}</td>${
@@ -1423,7 +1435,8 @@
       assigned:     { bg: "#2f5d50", border: "#284f44", text: "#ffffff" },
       pending:      { bg: "#cfc7b4", border: "#9c968a", text: "#3a3832" },
       unassignable: { bg: "#ddd6c6", border: "#c0392b", text: "#3a3832" },
-      conflict:     { bg: "#b3261e", border: "#7f1d16", text: "#ffffff" }
+      conflict:     { bg: "#b3261e", border: "#7f1d16", text: "#ffffff" },
+      cancelled:    { bg: "#e7e2d6", border: "#736e62", text: "#4f4b43" }
     };
 
     function roomText(ev) {
@@ -1434,9 +1447,10 @@
     }
 
     function toFcEvent(ev) {
-      const color = ev.conflict ? EVENT_COLORS.conflict : (EVENT_COLORS[ev.course.status] || EVENT_COLORS.pending);
+      const color = ev.cancelled ? EVENT_COLORS.cancelled : ev.conflict ? EVENT_COLORS.conflict : (EVENT_COLORS[ev.course.status] || EVENT_COLORS.pending);
       const classNames = [`ev-${ev.course.status}`];
-      if (ev.conflict) classNames.push("ev-conflict");
+      if (ev.cancelled) classNames.push("ev-cancelled");
+      else if (ev.conflict) classNames.push("ev-conflict");
       return {
         id: ev.id,
         start: ev.start,
@@ -1519,6 +1533,7 @@
       const ev = arg.event.extendedProps;
       return {
         html: `<div class="ev-inner" title="${escapeHtml(ev.course.course_name)}">
+                 ${ev.cancelled ? `<span class="off-tag">停課</span>` : ""}
                  <div class="ev-time">${escapeHtml(timeText(ev.course.start_time, ev.course.end_time))}</div>
                  <div class="ev-name">${escapeHtml(ev.course.course_name)}</div>
                  <div class="ev-room">${escapeHtml(roomText(ev))}</div>
@@ -1535,9 +1550,43 @@
         `${s.getFullYear()}/${s.getMonth() + 1}/${s.getDate()} – ${e.getMonth() + 1}/${e.getDate()}`;
     }
 
+    // 課程詳細資訊裡「這次上課」的停課說明
+    const cancelledRow = (ev, row) => ev.cancelled
+      ? row("這次上課", `<span class="warn">${escapeHtml(ev.date)} 停課${ev.cancel_reason ? `：${escapeHtml(ev.cancel_reason)}` : ""}</span>`) : "";
+
+    let evCurrent = null;
+    async function changeClass(cancel) {
+      const ev = evCurrent, c = ev.course;
+      const when = `${ev.date}（${weekdayOf(ev.date)}）${timeText(c.start_time, c.end_time)}`;
+      $("eventDialog").close();
+      let opts;
+      if (cancel) {
+        const reason = await UI.prompt({
+          title: "這次停課", message: `「${c.course_name}」\n${when}\n\n只有這一次停課，其他週照常上課。教室會保留，選課的學生會在課表上看到。`,
+          placeholder: "停課原因（選填，學生會看到）", presets: ["老師請假", "校外參訪", "補假"], okText: "確定停課", danger: true
+        });
+        if (reason === null) return;
+        opts = { method: "PUT", body: JSON.stringify({ reason }) };
+      } else {
+        if (!await UI.confirm({ title: "恢復上課", message: `「${c.course_name}」\n${when}\n\n確定要恢復這次上課嗎？`, okText: "恢復上課" })) return;
+        opts = { method: "DELETE" };
+      }
+      try {
+        await api(`/api/schedule/courses/${Number(c.id)}/cancellations/${encodeURIComponent(ev.date)}`, opts);
+        UI.toast(cancel ? `已停課：${c.course_name} ${ev.date}` : `已恢復上課：${c.course_name} ${ev.date}`, "ok");
+      } catch (err) {
+        UI.toast(err.message, "err");
+      }
+      if (IS_ADMIN) calendar.refetchEvents(); else loadTeacherGrid();
+    }
+
     function showEventDetail(fcEvent) {
       const ev = fcEvent.extendedProps;
       const c = ev.course;
+      evCurrent = ev;
+      const canChange = c.can_edit && ev.date >= localDateStr(new Date());   // 已經過的上課不能再調整
+      $("evCancelClass").style.display = canChange && !ev.cancelled ? "" : "none";
+      $("evRestoreClass").style.display = canChange && ev.cancelled ? "" : "none";
       const row = (label, value) => `<div><span class="row-label">${label}</span>${value}</div>`;
       const when = c.repeat_weekly
         ? `每週${weekdayOf(c.course_date)} ${timeText(c.start_time, c.end_time)}（${escapeHtml(c.course_date)} ～ ${escapeHtml(c.repeat_until)}）`
@@ -1549,6 +1598,7 @@
       $("evBody").innerHTML =
         row("授課老師", escapeHtml(c.teacher_name)) +
         row("上課時間", escapeHtml(when)) +
+        cancelledRow(ev, row) +
         row("排定結果", renderResult(c)) +
         row("教室志願", prefs) +
         (ev.conflict ? row("衝突", `<span class="warn">${escapeHtml(ev.conflict_reasons.join("、"))}（${escapeHtml(localDateStr(fcEvent.start))} 這次上課）</span>`) : "") +
@@ -1606,6 +1656,8 @@
     }
 
     function setupCalendarControls() {
+      $("evCancelClass").addEventListener("click", () => changeClass(true));
+      $("evRestoreClass").addEventListener("click", () => changeClass(false));
       if (!IS_ADMIN) {
         const go = d => { teacherWeek = d; loadTeacherGrid(); };
         $("calPrev").addEventListener("click", () => go(addDays(teacherWeek, -7)));
@@ -1986,6 +2038,7 @@
       $("myEvBody").innerHTML =
         row("授課老師", escapeHtml(c.teacher_name)) +
         row("上課時間", escapeHtml(when)) +
+        cancelledRow(ev, row) +
         row("上課教室", room) +
         row("選課人數", `${Number(c.enrolled_count)} / ${cap}`) +
         (ev.conflict ? row("衝突", `<span class="warn">${escapeHtml(ev.conflict_reasons.join("、"))}（${escapeHtml(localDateStr(fcEvent.start))} 這次上課）</span>`) : "") +
@@ -2037,6 +2090,13 @@
         $("myCalError").textContent = err.message;
         return;
       }
+      // 今天以後的停課，依日期排列
+      const off = mine.flatMap(c => c.cancellations.map(x => ({ ...x, c }))).sort((a, b) => a.date.localeCompare(b.date));
+      $("myCancelled").innerHTML = off.length ? `
+        <div class="notice-box off-box"><h4>停課通知</h4>
+          ${off.map(x => `<div>${escapeHtml(x.date)}（${weekdayOf(x.date)}）${escapeHtml(timeText(x.c.start_time, x.c.end_time))}
+            <strong>${escapeHtml(x.c.course_name)}</strong>停課${x.reason ? `：${escapeHtml(x.reason)}` : ""}</div>`).join("")}
+        </div>` : "";
       MY_ALERT_COURSES = mine.filter(hasAlert);
       if (!MY_ALERT_COURSES.length) {
         $("myAlerts").innerHTML = "";
