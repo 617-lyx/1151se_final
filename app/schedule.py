@@ -1529,28 +1529,3 @@ def export_my_calendar(request: Request):
         media_type="text/calendar; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="my-timetable.ics"'},
     )
-
-
-@router.get("/api/schedule/courses/{course_id}/enrollments")
-def course_roster(course_id: int, request: Request):
-    """選課學生名單：只有該課程的授課老師與管理員可以查看。"""
-    user = require_login(request)
-    with get_conn() as conn, conn.cursor() as cur:
-        course = fetch_course(cur, course_id)
-        if not can_edit(user, course):
-            raise HTTPException(403, "權限不足：只能查看自己課程的選課名單")
-        cur.execute(
-            """SELECT e.student_id, u.name, e.created_at
-               FROM course_enrollments e JOIN users u ON u.id = e.student_id
-               WHERE e.course_id = %s
-               ORDER BY e.created_at, e.id""",
-            (course_id,),
-        )
-        students = cur.fetchall()
-    return {
-        "course_id": course_id,
-        "course_name": course["course_name"],
-        "seat_limit": course["seat_limit"],
-        "enrolled_count": len(students),
-        "students": students,
-    }
