@@ -47,6 +47,8 @@
     .eq { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #cfc7b4; background: #fbfaf5; cursor: pointer; font-size: .92rem; }
     .eq:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
     .eq.out { opacity: .55; cursor: not-allowed; }
+    .eq.locked { cursor: default; }
+    .eq.locked input { opacity: 1; }
     .eq input[type=checkbox] { accent-color: var(--brand); width: 16px; height: 16px; margin: 0; flex: none; }
     .eq .nm { flex: 1; min-width: 0; }
     .eq .nm small { display: block; font-size: .74rem; color: #736e62; }
@@ -92,8 +94,11 @@
     .week-nav .range { font-weight: 700; color: #3a3832; margin-right: auto; }
     .wbtn { padding: 5px 11px; border-radius: 3px; border: 1px solid var(--line); background: #fff; cursor: pointer; font-size: .84rem; font-weight: 700; color: #3a3832; }
     .wbtn:hover { border-color: #a9c2b8; color: var(--brand); }
-    .week-days { display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow-y: auto; }
-    .wday { display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: #fbfaf5; }
+    /* 一週面板跟左邊表單一樣高：七天平均撐滿，不另外出現捲軸或下方留白 */
+    .week-card { display: flex; flex-direction: column; }
+    .week-days { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+    .week-days .loading-block { flex: 1; }
+    .wday { flex: 1; align-items: center; display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: #fbfaf5; }
     .wday.today { border-color: #a9c2b8; background: var(--brand-soft); }
     .wday.past { opacity: .6; }
     .wday .d { font-weight: 700; font-size: .88rem; color: #3a3832; }
@@ -244,7 +249,7 @@
           </form>
         </section>
 
-        <section class="card">
+        <section class="card week-card">
           <h2>這間教室的一週狀況</h2>
           <div class="week-nav">
             <span class="range" id="wRange">—</span>
@@ -591,8 +596,9 @@
         const rows = [];
         if (room) {
           const p = PICK["鑰匙"];
-          rows.push(`<label class="eq"><input type="checkbox" name="item" value="鑰匙" ${p.on ? "checked" : ""}>
-            <span class="nm">教室鑰匙<small>隨教室借用</small></span></label>`);
+          p.on = true;
+          rows.push(`<label class="eq locked" title="借教室一定會附鑰匙"><input type="checkbox" name="item" value="鑰匙" checked aria-disabled="true" tabindex="-1" onclick="return false">
+            <span class="nm">教室鑰匙<small>借教室必附，已自動加入</small></span></label>`);
         }
         if (STOCK) {
           $("eqWhen").textContent = `（剩餘數量：${STOCK.start_time}–${STOCK.end_time}）`;

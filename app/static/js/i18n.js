@@ -241,7 +241,7 @@
     "管院碩士生研究室": "CM Graduate Study Room", "默契咖啡": "Moqi Café",
     // 器材庫存、教室設備
     "這間教室可以借什麼": "What you can borrow here", "教室本身": "The room", "可線上申請借用（需管理員審核）": "Bookable online (needs admin approval)",
-    "教室鑰匙": "Room key", "隨教室一起借，免另外申請數量": "Comes with the room", "隨教室借用": "Comes with the room",
+    "教室鑰匙": "Room key", "隨教室一起借，免另外申請數量": "Comes with the room", "隨教室借用": "Comes with the room", "借教室必附，已自動加入": "Always included with a room", "借教室一定會附鑰匙": "A room booking always includes its key",
     "器材剩餘數量暫時無法查詢": "Equipment availability can't be checked right now",
     "器材剩餘數量暫時無法查詢，送出時系統仍會檢查": "Equipment availability can't be checked right now; it'll be checked on submit",
     "這個時段已借完": "None left for this time", "已借完": "None left", "查詢器材剩餘數量…": "Checking equipment availability…",
@@ -258,6 +258,23 @@
     "冷氣": "Air conditioning", "投影機": "Projector", "投影布幕": "Projection screen", "大型螢幕": "Large display", "互動觸控螢幕": "Interactive touchscreen",
     "白板": "Whiteboard", "黑板": "Blackboard", "音響": "Speakers", "講桌電腦": "Lectern PC", "視訊會議設備": "Video conferencing",
     "無線投影": "Wireless projection", "可移動桌椅": "Movable furniture", "插座": "Power outlets",
+    // 驗證碼、選課人數上限、課表匯出（模組三 12/22 更新）
+    "驗證碼": "Captcha", "看不清楚？換一張": "Can't read it? Get a new one", "圖片中的 4 個字": "The 4 characters in the image",
+    "驗證碼圖片": "Captcha image", "驗證碼已過期，請輸入新的驗證碼": "The captcha expired. Enter the new one.",
+    "驗證碼錯誤，請重新輸入": "Wrong captcha. Please try again.", "無法更換驗證碼，請重新整理頁面": "Couldn't get a new captcha. Refresh the page.",
+    "選課人數上限": "Enrollment limit", "選課人數 / 上限": "Enrolled / limit", "Enrolled / 上限": "Enrolled / limit",
+    "人數上限（不填則以教室容量為準）": "Enrollment limit (leave blank to use room capacity)", "不填則以教室容量為準": "Leave blank to use room capacity",
+    "以教室容量為準": "Room capacity", "修改選課人數上限": "Change enrollment limit", "改上限": "Change limit", "沒有上限": "No limit", "未設定": "Not set",
+    "如果超過排定教室的容量，實際上限會以教室容量為準。": "If it's more than the assigned room's capacity, the room capacity is used.",
+    "選課人數上限請輸入 1～999 的整數": "Enter a whole number from 1 to 999 for the enrollment limit", "選課人數上限請輸入數字": "Enter a number for the enrollment limit",
+    "只有已排定教室的課程開放選課；人數上限由老師設定，且不超過排定教室的容量。": "Only courses with an assigned room are open. The teacher sets the limit, up to the room's capacity.",
+    "匯出行事曆": "Export calendar", "列印／存成 PDF": "Print / save as PDF", "匯出失敗": "Export failed",
+    "列印目前顯示的這一週，也可以存成 PDF": "Print the week shown, or save it as a PDF",
+    "下載 .ics 檔，可匯入 Google 日曆、Apple 行事曆或 Outlook": "Download an .ics file for Google Calendar, Apple Calendar or Outlook",
+    "這一週沒有課程，請切換到有課的那一週再列印": "No classes this week. Switch to a week with classes to print.",
+    "你還沒有選課，沒有課表可以匯出": "You haven't enrolled in any courses, so there's nothing to export",
+    "已下載行事曆檔，可在 Google 日曆的「設定 → 匯入與匯出」匯入": "Calendar file downloaded. In Google Calendar, import it under Settings → Import & export.",
+    "切換語言 / Switch language": "Switch language", "節次": "Period", "容量": "Capacity", "設定": "Set", "不限": "Any",
     // 星期
     "星期一": "Monday", "星期二": "Tuesday", "星期三": "Wednesday", "星期四": "Thursday", "星期五": "Friday", "星期六": "Saturday", "星期日": "Sunday",
 
@@ -352,7 +369,9 @@
     "在這個時段只剩": "has only", "器材數量為": "Equipment counts for", "的剩餘量": "", "剩餘數量：": "Availability:",
     "已儲存「": "Saved “", "已新增「": "Added “", "已刪除「": "Deleted “", "」已停止出借": "” withdrawn", "器材「": "Item “", "」已存在": "” already exists",
     "確定要讓「": "Withdraw “", "」停止出借嗎？": "” from lending?", "已儲存；注意目前有": "Saved. Note:", "個外借中，超過新的總數": "are out on loan, more than the new total",
-    "（另有": "(plus", "個待審核）": "pending)",
+    "（另有": "(plus", "選課人數上限需介於 1～": "The enrollment limit must be 1–", "，留空則以教室容量為準": "; leave blank to use room capacity",
+    "人選課，上限不能低於": "enrolled; the limit can't be lower than", "目前已有": "There are already", "人，教室只能坐": "but the room only seats",
+    "」的選課人數上限": "” enrollment limit", "已更新「": "Updated “", "登入失敗次數過多，請": "Too many failed attempts. Try again in", "分鐘後再試": "minute(s)", "個待審核）": "pending)",
     "財金系": "Finance Dept.", "經濟系": "Economics Dept.", "觀餐系": "Tourism Dept.", "資管系": "IM Dept.", "國企系": "IB Dept.", "管院": "CM", "管理學院": "College of Management", "我的帳號": "My account"
   };
 
@@ -376,6 +395,7 @@
     [/(\d{4})\s?年\s?(\d{1,2})\s?月/g, (m, y, mo) => `${y}/${mo}`],
     [/(\d{1,2})\s?月\s?(\d{1,2})\s?日/g, (m, mo, d) => `${mo}/${d}`],
     [/第 (\d+) 張/g, (m, n) => `Photo ${n}`],
+    [/第\s?(\d+)\s?志願/g, (m, n) => `choice ${n}`],
     [/第\s?(\d+)\s?週/g, (m, n) => `Week ${n}`]
   ];
 

@@ -198,6 +198,8 @@ def normalize_items(cur, names: List[str], qty: Dict[str, int], has_room: bool) 
         if name != KEY_ITEM and n > totals[name]:
             raise HTTPException(400, f"{name} 總共只有 {totals[name]} 個，請減少數量")
         out[name] = n
+    if has_room and KEY_ITEM not in out:
+        out = {KEY_ITEM: 1, **out}        # 借教室一定附鑰匙
     return out
 
 
