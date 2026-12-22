@@ -5,6 +5,14 @@
 <title>登入｜管院空間與教學資源整合系統</title>
 {% include "_head.html" %}
 {% include "_auth_style.html" %}
+<style>
+  .captcha { display: flex; gap: 10px; align-items: stretch; }
+  .captcha input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: .2em; }
+  .captcha input::placeholder { text-transform: none; letter-spacing: normal; }
+  .captcha img { width: 144px; height: 47px; flex: none; border: 1px solid #cfc7b4; border-radius: 3px; }
+  .captcha-refresh { margin-top: 6px; padding: 0; border: none; background: none; color: #2f5d50; font: inherit; font-size: .82rem; cursor: pointer; text-decoration: underline; }
+  .captcha-refresh:disabled { opacity: .5; cursor: default; }
+</style>
 </head>
 <body class="app">
 {% include "_nav.html" %}
@@ -27,6 +35,13 @@
         <input id="password" name="password" type="password" autocomplete="current-password" required>
         <button type="button" onclick="togglePw(this)">顯示</button>
       </div>
+      <label for="captcha">驗證碼</label>
+      <input type="hidden" name="captcha_id" id="captchaId" value="{{ captcha.id }}">
+      <div class="captcha">
+        <input id="captcha" name="captcha" placeholder="圖片中的 4 個字" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+        <img id="captchaImg" src="{{ captcha.image }}" alt="驗證碼圖片">
+      </div>
+      <button type="button" class="captcha-refresh" id="captchaRefresh">看不清楚？換一張</button>
       <button class="btn-main" type="submit">登入</button>
     </form>
     <div class="foot">還沒有帳號？<a href="/register">立即註冊</a></div>
@@ -35,5 +50,28 @@
 </div>
 </main>
 {% include "_footer.html" %}
+<script>
+  (function () {
+    const btn = document.getElementById("captchaRefresh"), input = document.getElementById("captcha");
+    async function refresh() {
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/captcha", { cache: "no-store" });
+        if (!res.ok) throw new Error();
+        const c = await res.json();
+        document.getElementById("captchaId").value = c.id;
+        document.getElementById("captchaImg").src = c.image;
+        input.value = "";
+      } catch (e) {
+        UI.toast("無法更換驗證碼，請重新整理頁面", "err");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+    btn.addEventListener("click", () => refresh().then(() => input.focus()));
+    // 按「上一頁」回到登入頁時，舊的驗證碼已經用過，自動換一張
+    window.addEventListener("pageshow", e => { if (e.persisted) refresh(); });
+  })();
+</script>
 </body>
 </html>

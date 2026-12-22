@@ -3,14 +3,17 @@
 
 - 註冊：填寫帳號（學號／教職員編號）、姓名、Email、密碼、身分（學生或教師），送出後為「待審核」
 - 審核：管理員核准或退件（可加註審核意見），也可調整身分、重設密碼、停用帳號
-- 登入：帳號＋密碼，只有「已核准」的帳號可以登入
+- 登入：帳號＋密碼＋圖形驗證碼，只有「已核准」的帳號可以登入
 - 登入後 session["user"] = {"id", "name", "role", "username"}，與各模組原本使用的格式相同
 
 密碼使用 PBKDF2-SHA256（Python 內建 hashlib）加鹽雜湊後儲存，資料庫中不存明碼。
 """
+import base64
 import hashlib
 import hmac
+import io
 import os
+import random
 import re
 import secrets
 import time
@@ -25,6 +28,7 @@ from psycopg2.extras import RealDictCursor
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from PIL import Image, ImageDraw, ImageFont
 
 router = APIRouter()
 
@@ -72,6 +76,65 @@ def _record_fail(keys):
 def _clear_fails(keys):
     for k in keys:
         _login_fails.pop(k, None)
+
+
+# ---------------------------------------------------------------------------
+# 圖形驗證碼：答案只留在伺服器記憶體，網頁只拿到隨機編號與圖片。
+# 每張圖只能送出一次（不論對錯）、5 分鐘後過期；伺服器重開後舊的圖會失效，重新輸入即可。
+# ---------------------------------------------------------------------------
+CAPTCHA_CHARS = "ABCDEFGHJKMNPQRTUVWXY346789"   # 不含容易看錯的 0/O、1/I/L、2/Z、5/S
+CAPTCHA_LENGTH = 4
+CAPTCHA_TTL = 5 * 60
+CAPTCHA_MAX = 2000                              # 最多同時保留幾張，避免被大量索取塞滿記憶體
+_captchas: dict = {}                            # 編號 -> (答案, 到期時間)，依產生先後排列
+
+
+def _draw_captcha(text: str) -> str:
+    """畫出驗證碼圖片，回傳可直接放進 <img src> 的 data URI。"""
+    w, h = 160, 52
+    img = Image.new("RGB", (w, h), (247, 244, 236))
+    draw = ImageDraw.Draw(img)
+
+    def color(lo, hi):
+        return tuple(random.randint(lo, hi) for _ in range(3))
+
+    for _ in range(180):
+        draw.point((random.randrange(w), random.randrange(h)), fill=color(120, 200))
+    step = (w - 16) // len(text)
+    for i, ch in enumerate(text):
+        glyph = Image.new("RGBA", (46, 46), (0, 0, 0, 0))
+        ImageDraw.Draw(glyph).text((23, 23), ch, font=ImageFont.load_default(size=random.randint(30, 35)),
+                                   fill=color(20, 95) + (255,), anchor="mm")
+        glyph = glyph.rotate(random.randint(-24, 24), resample=Image.Resampling.BICUBIC)
+        img.paste(glyph, (8 + i * step + (step - 46) // 2, random.randint(0, h - 46)), glyph)
+    for _ in range(3):
+        draw.line([(0, random.randrange(h)), (w // 2, random.randrange(h)), (w, random.randrange(h))],
+                  fill=color(90, 160), width=1)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def new_captcha() -> dict:
+    now = time.time()
+    for k in [k for k, (_, exp) in list(_captchas.items()) if exp < now]:
+        _captchas.pop(k, None)
+    while len(_captchas) >= CAPTCHA_MAX:
+        _captchas.pop(next(iter(_captchas)), None)
+    text = "".join(secrets.choice(CAPTCHA_CHARS) for _ in range(CAPTCHA_LENGTH))
+    captcha_id = secrets.token_urlsafe(16)
+    _captchas[captcha_id] = (text, now + CAPTCHA_TTL)
+    return {"id": captcha_id, "image": _draw_captcha(text)}
+
+
+def check_captcha(captcha_id: str, answer: str) -> Optional[str]:
+    """驗證碼正確回傳 None，否則回傳錯誤訊息；取出後立即作廢，不能重複使用。"""
+    text, exp = _captchas.pop(captcha_id, ("", 0))
+    if not text or exp < time.time():
+        return "驗證碼已過期，請輸入新的驗證碼"
+    if not hmac.compare_digest(text.encode(), answer.strip().upper().encode()):
+        return "驗證碼錯誤，請重新輸入"
+    return None
 
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,30}$")
@@ -202,17 +265,36 @@ def pending_count() -> int:
 def login_page(request: Request, next: str = "/", msg: str = ""):
     if current_user(request):
         return RedirectResponse(safe_next(next), status_code=303)
-    return render(request, "login.html", next=safe_next(next), msg=msg, error="", username="")
+    return render_login(request, next, msg=msg)
+
+
+def render_login(request: Request, next: str, msg: str = "", error: str = "", username: str = ""):
+    """顯示登入頁；每次都換一張新的驗證碼。"""
+    resp = render(request, "login.html", next=safe_next(next), msg=msg, error=error, username=username,
+                  captcha=new_captcha())
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@router.get("/api/captcha")
+def api_captcha():
+    """登入頁「換一張」用。"""
+    return new_captcha()
 
 
 @router.post("/login")
-def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/")):
+def login(request: Request, username: str = Form(...), password: str = Form(...), next: str = Form("/"),
+          captcha_id: str = Form(""), captcha: str = Form("")):
     username = username.strip()
     keys = _throttle_keys(request, username)
     wait = _locked_seconds(keys)
     if wait > 0:
-        return render(request, "login.html", next=safe_next(next), msg="", username=username,
-                      error=f"登入失敗次數過多，請 {max(1, (wait + 59) // 60)} 分鐘後再試")
+        return render_login(request, next, username=username,
+                            error=f"登入失敗次數過多，請 {max(1, (wait + 59) // 60)} 分鐘後再試")
+    # 先檢查驗證碼再查密碼；驗證碼打錯不計入登入失敗次數
+    captcha_error = check_captcha(captcha_id, captcha)
+    if captcha_error:
+        return render_login(request, next, error=captcha_error, username=username)
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             "SELECT id, username, name, role, status, password_hash, review_note FROM users WHERE lower(username) = lower(%s)",
@@ -221,7 +303,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
         u = cur.fetchone()
 
     def fail(msg):
-        return render(request, "login.html", next=safe_next(next), msg="", error=msg, username=username)
+        return render_login(request, next, error=msg, username=username)
 
     if not u or not verify_password(password, u["password_hash"]):
         _record_fail(keys)
