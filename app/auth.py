@@ -17,18 +17,20 @@ import random
 import re
 import secrets
 import time
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-import psycopg2
 from psycopg2 import errors as pg_errors
-from psycopg2.extras import RealDictCursor
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageDraw, ImageFont
+
+try:
+    from app.db import get_conn
+except ImportError:
+    from db import get_conn
 
 router = APIRouter()
 
@@ -139,18 +141,6 @@ def check_captcha(captcha_id: str, answer: str) -> Optional[str]:
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,30}$")
 PBKDF2_ROUNDS = 200_000
-
-
-@contextmanager
-def get_conn():
-    """取得資料庫連線：區塊正常結束就 commit、發生例外就 rollback，最後一定關閉連線。
-    用法不變：with get_conn() as conn, conn.cursor() as cur: ..."""
-    conn = psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
-    try:
-        with conn:
-            yield conn
-    finally:
-        conn.close()
 
 
 # ---------------------------------------------------------------------------

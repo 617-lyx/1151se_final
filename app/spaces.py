@@ -13,20 +13,22 @@
 """
 import io
 import math
-import os
 import re
-from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
 import psycopg2
 from psycopg2 import errors as pg_errors
-from psycopg2.extras import RealDictCursor
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
+
+try:
+    from app.db import get_conn
+except ImportError:
+    from db import get_conn
 
 router = APIRouter()
 
@@ -232,18 +234,6 @@ def official_photos(room_code: str) -> dict:
         "photos": [PHOTO_BASE + f for f in files],
         "photo_page": PHOTO_PAGE.format(page=page) if page else None,
     }
-
-
-@contextmanager
-def get_conn():
-    """取得資料庫連線：區塊正常結束就 commit、發生例外就 rollback，最後一定關閉連線。
-    用法不變：with get_conn() as conn, conn.cursor() as cur: ..."""
-    conn = psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
-    try:
-        with conn:
-            yield conn
-    finally:
-        conn.close()
 
 
 def require_admin(request: Request):
@@ -475,22 +465,27 @@ COURSE_ON_DAY = """
 """
 
 
+# 這堂課在 {day} 那天是否單次停課（模組三）。停課時教室仍保留、不開放借用
+COURSE_CANCELLED = "EXISTS (SELECT 1 FROM course_cancellations x WHERE x.course_id = c.id AND x.class_date = %(today)s)"
+
+
 def build_list_sql(with_courses: bool) -> str:
-    """空間列表＋目前狀態。使用中＝模組二已核准／借出中的借用，或模組三已排定的課程正在上課。"""
+    """空間列表＋目前狀態。使用中＝模組二已核准／借出中的借用，或模組三已排定的課程正在上課。
+    單次停課的課程不算今日課程；停課時段教室仍保留，所以不算空閒，in_use_kind 為 'cancelled'。"""
     if with_courses:
         course_cols = f"""
-       cur_c.end_time AS course_until, cur_c.course_name AS course_now,
-       (SELECT count(*) FROM courses c WHERE {COURSE_ON_DAY}) AS today_courses,
+       cur_c.end_time AS course_until, cur_c.course_name AS course_now, cur_c.off AS course_off,
+       (SELECT count(*) FROM courses c WHERE {COURSE_ON_DAY} AND NOT {COURSE_CANCELLED}) AS today_courses,
        (SELECT min(c.start_time) FROM courses c WHERE {COURSE_ON_DAY} AND c.start_time > %(now)s) AS next_course,"""
         course_join = f"""
 LEFT JOIN LATERAL (
-    SELECT c.end_time, c.course_name FROM courses c
+    SELECT c.end_time, c.course_name, {COURSE_CANCELLED} AS off FROM courses c
     WHERE {COURSE_ON_DAY} AND c.start_time <= %(now)s AND c.end_time > %(now)s
-    ORDER BY c.end_time DESC LIMIT 1
+    ORDER BY off, c.end_time DESC LIMIT 1
 ) cur_c ON true"""
     else:
         course_cols = """
-       NULL::time AS course_until, NULL::text AS course_now, 0 AS today_courses, NULL::time AS next_course,"""
+       NULL::time AS course_until, NULL::text AS course_now, NULL::boolean AS course_off, 0 AS today_courses, NULL::time AS next_course,"""
         course_join = ""
     return f"""
 SELECT * FROM (
@@ -517,8 +512,9 @@ CROSS JOIN LATERAL (
     SELECT (r0.booking_until IS NOT NULL OR r0.course_until IS NOT NULL) AS in_use,
            GREATEST(r0.booking_until, r0.course_until) AS in_use_until,
            LEAST(r0.next_booking, r0.next_course) AS next_start,
-           CASE WHEN r0.course_until IS NOT NULL THEN 'course'
-                WHEN r0.booking_until IS NOT NULL THEN 'booking' END AS in_use_kind
+           CASE WHEN r0.course_until IS NOT NULL AND NOT r0.course_off THEN 'course'
+                WHEN r0.booking_until IS NOT NULL THEN 'booking'
+                WHEN r0.course_until IS NOT NULL THEN 'cancelled' END AS in_use_kind
 ) st
 """
 
@@ -666,14 +662,17 @@ def space_bookings(room_id: int, request: Request, week_start: Optional[date] = 
                      AND c.course_date <= %s AND COALESCE(c.repeat_until, c.course_date) >= %s""",
                 (room_id, end, start),
             )
-            for c in cur.fetchall():
+            found = cur.fetchall()
+            cur.execute("SELECT course_id, class_date FROM course_cancellations WHERE class_date BETWEEN %s AND %s", (start, end))
+            off = {(x["course_id"], x["class_date"]) for x in cur.fetchall()}
+            for c in found:
                 d = c["course_date"]
                 if c["repeat_weekly"] and d < start:       # 跳到本週第一次上課的日期
                     d = d + timedelta(days=((start - d).days + 6) // 7 * 7)
                 last = c["repeat_until"] if c["repeat_weekly"] else c["course_date"]
                 while d <= min(end, last):
                     courses.append({"id": c["id"], "booking_date": d, "start_time": c["start_time"],
-                                    "end_time": c["end_time"], "status": "course",
+                                    "end_time": c["end_time"], "status": "course", "cancelled": (c["id"], d) in off,
                                     "course_name": c["course_name"], "user_name": c["teacher_name"], "items": []})
                     if not c["repeat_weekly"]:
                         break

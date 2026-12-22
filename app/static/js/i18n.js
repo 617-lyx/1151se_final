@@ -301,6 +301,7 @@
     "你有逾時未還的借用，歸還前不能再申請": "You have an overdue booking. Return it before making a new request.",
     "請把鑰匙／器材交還管理員，管理員確認歸還後就能再申請。": "Return the key and equipment to the admin. You can book again once the return is confirmed.",
     "查看我的借用": "View my bookings",
+    "停課（教室保留）": "Cancelled (room reserved)", "這堂課停課，教室仍保留、不開放借用": "This class is cancelled. The room stays reserved and can't be booked.",
     "停課": "Cancelled", "停課通知": "Cancelled classes", "停課（點選課程可停課或恢復）": "Cancelled (click a class to cancel or restore it)",
     "這次停課": "Cancel this class", "恢復上課": "Restore class", "這次上課": "This class", "確定停課": "Cancel class",
     "停課原因（選填，學生會看到）": "Reason (optional, students will see it)", "老師請假": "Teacher on leave", "校外參訪": "Field trip", "補假": "Public holiday",
@@ -439,6 +440,10 @@
     [/^(\d+) 筆待審核申請(?:、(\d+) 筆取消申請)?$/, (m, a, b) => `${a} pending request${a === "1" ? "" : "s"}${b ? `, ${b} cancellation request${b === "1" ? "" : "s"}` : ""}`],
     [/^(\d+) 筆取消申請$/, (m, b) => `${b} cancellation request${b === "1" ? "" : "s"}`],
     // 單次停課
+    [/^停課・([\s\S]*)・教室保留至 (\d\d:\d\d)$/, (m, c, t) => `Cancelled · ${c} · room reserved until ${t}`],
+    [/^(\d\d:\d\d)–(\d\d:\d\d) 的課程「([\s\S]+)」停課，但教室仍保留，這個時段無法借用$/, (m, a, b, c) => `${a}–${b}: “${c}” is cancelled, but the room stays reserved, so this slot can't be booked`],
+    [/^(\d\d:\d\d–\d\d:\d\d) 停課・([\s\S]+)$/, (m, t, c) => `${t} Cancelled · ${c}`],
+    [/^(\d\d:\d\d–\d\d:\d\d) ([\s\S]+) 停課$/, (m, t, c) => `${t} ${c} (cancelled)`],
     [/^停課：([\s\S]+)$/, (m, r) => `Cancelled: ${why(r)}`],
     [/^(\d{4}-\d\d-\d\d) 停課(?:：([\s\S]+))?$/, (m, d, r) => `${d} cancelled${r ? `: ${why(r)}` : ""}`],
     [/^「([\s\S]+)」\n(.+)\n\n只有這一次停課，其他週照常上課。教室會保留，選課的學生會在課表上看到。$/, (m, c, w) => `“${c}”\n${wday(w)}\n\nOnly this class is cancelled; other weeks go ahead as usual. The room stays reserved, and enrolled students will see it on their timetable.`],

@@ -77,6 +77,7 @@
     .tl-seg { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: .7rem; color: #fff; overflow: hidden; white-space: nowrap; }
     .tl-seg.booking { background: #c0392b; }
     .tl-seg.course { background: #7a5a8c; }
+    .tl-seg.course.off { background: repeating-linear-gradient(45deg, #8a8477 0 6px, #736e62 6px 12px); }
     .tl-seg.pending { background: repeating-linear-gradient(45deg, rgba(176, 122, 31, .45) 0 6px, rgba(176, 122, 31, .22) 6px 12px); color: #5c3d0e; top: 60%; }
     .tl-sel { position: absolute; top: -1px; bottom: -1px; border: 3px solid var(--brand); border-radius: 3px; background: rgba(47, 93, 80, .12); pointer-events: none; transition: left .15s, width .15s; }
     .tl-sel.bad { border-color: var(--danger); background: rgba(220, 38, 38, .12); }
@@ -112,6 +113,7 @@
     .slot.pending { background: #f6efdc; color: #7a4f12; } .slot.approved { background: #e8f1ea; color: #2f5c3b; }
     .slot.borrowed { background: #e6eee9; color: #075985; } .slot.returned { background: #ddd6c6; color: #4f4b43; }
     .slot.course { background: #f1ecf4; color: #58406a; }
+    .slot.course.off { background: repeating-linear-gradient(45deg, #f3f1ec 0 6px, #e7e2d6 6px 12px); color: #4f4b43; }
     .slot.free { color: #9c968a; padding-left: 0; }
 
     /* 紀錄 */
@@ -241,6 +243,7 @@
                 <div class="tl-legend">
                   <span><i style="background:#c0392b"></i>已核准借用</span>
                   <span><i style="background:#7a5a8c"></i>課程</span>
+                  <span><i style="background:#736e62"></i>停課（教室保留）</span>
                   <span><i style="background:#d4a73c"></i>待審核申請</span>
                   <span><i style="border:2px solid #2f5d50"></i>你選的時段</span>
                 </div>
@@ -625,7 +628,8 @@
           const pend = AVAIL.pending.filter((p) => !(toMin(p.end) <= toMin(s) || toMin(p.start) >= toMin(e)));
           if (hit) {
             state = "bad";
-            msg = hit.kind === "course" ? `${hit.start}–${hit.end} 有課程「${hit.title}」，這個時段無法借用`
+            msg = hit.cancelled ? `${hit.start}–${hit.end} 的課程「${hit.title}」停課，但教室仍保留，這個時段無法借用`
+                : hit.kind === "course" ? `${hit.start}–${hit.end} 有課程「${hit.title}」，這個時段無法借用`
                                         : `${hit.start}–${hit.end} ${hit.mine ? "你已經借到這個時段了" : "已被其他人借用"}，請改選其他時段`;
           } else if (pend.some((p) => p.mine)) {
             state = "warn"; msg = "你已經申請過這個時段（待審核中），再送一次會重複申請";
@@ -642,7 +646,7 @@
 
         if (AVAIL) {
           $("tlBar").innerHTML =
-            AVAIL.busy.map((b) => `<div class="tl-seg ${b.kind}" style="${span(b.start, b.end)}" title="${esc(b.start)}–${esc(b.end)} ${esc(b.kind === "course" ? b.title : "已核准借用")}">${b.kind === "course" ? esc(b.title) : ""}</div>`).join("") +
+            AVAIL.busy.map((b) => `<div class="tl-seg ${b.kind} ${b.cancelled ? "off" : ""}" style="${span(b.start, b.end)}" title="${esc(b.start)}–${esc(b.end)} ${esc(b.kind === "course" ? b.title : "已核准借用")}${b.cancelled ? " 停課" : ""}">${b.cancelled ? "停課" : b.kind === "course" ? esc(b.title) : ""}</div>`).join("") +
             AVAIL.pending.map((p) => `<div class="tl-seg pending" style="${span(p.start, p.end)}" title="${esc(p.start)}–${esc(p.end)} 待審核"></div>`).join("") +
             (e > s ? `<div class="tl-sel ${state === "bad" ? "bad" : ""}" style="${span(s, e)}"></div>` : "");
         }
@@ -748,7 +752,7 @@
             const list = w.items.filter((x) => String(x.booking_date) === key);
             days.push(`<div class="wday ${key === w.today ? "today" : ""} ${key < w.today ? "past" : ""}">
               <div class="d">週${"一二三四五六日"[i]}<small>${d.getMonth() + 1}/${d.getDate()}${key === w.today ? "・今天" : ""}</small></div>
-              <div class="slots">${list.length ? list.map((x) => `<span class="slot ${esc(x.status)}" title="${esc(x.source === "course" ? x.title : (STATUS[x.status] || [x.status])[0])}">${esc(hm(x.start_time))}–${esc(hm(x.end_time))} ${x.source === "course" ? "" + esc(x.title) : esc((STATUS[x.status] || [x.status])[0])}${x.source !== "course" && x.user_name ? "・" + esc(x.user_name) : ""}</span>`).join("")
+              <div class="slots">${list.length ? list.map((x) => `<span class="slot ${esc(x.status)} ${x.cancelled ? "off" : ""}" title="${esc(x.cancelled ? "這堂課停課，教室仍保留、不開放借用" : x.source === "course" ? x.title : (STATUS[x.status] || [x.status])[0])}">${esc(hm(x.start_time))}–${esc(hm(x.end_time))} ${x.cancelled ? "停課・" : ""}${x.source === "course" ? "" + esc(x.title) : esc((STATUS[x.status] || [x.status])[0])}${x.source !== "course" && x.user_name ? "・" + esc(x.user_name) : ""}</span>`).join("")
                 : `<span class="slot free">整天都可借用</span>`}</div></div>`);
           }
           const f = (s) => s.slice(5).replace("-", "/");
