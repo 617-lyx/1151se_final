@@ -2095,7 +2095,7 @@
       $("myCancelled").innerHTML = off.length ? `
         <div class="notice-box off-box"><h4>停課通知</h4>
           ${off.map(x => `<div>${escapeHtml(x.date)}（${weekdayOf(x.date)}）${escapeHtml(timeText(x.c.start_time, x.c.end_time))}
-            <strong>${escapeHtml(x.c.course_name)}</strong>停課${x.reason ? `：${escapeHtml(x.reason)}` : ""}</div>`).join("")}
+            <strong>${escapeHtml(x.c.course_name)}</strong> 停課${x.reason ? `：${escapeHtml(x.reason)}` : ""}</div>`).join("")}
         </div>` : "";
       MY_ALERT_COURSES = mine.filter(hasAlert);
       if (!MY_ALERT_COURSES.length) {

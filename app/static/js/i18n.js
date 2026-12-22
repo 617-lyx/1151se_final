@@ -297,6 +297,24 @@
     "撤回後借用維持已核准。": "The booking stays approved after you withdraw.",
     "授課課表": "Teaching timetable", "只顯示你授課的課程，點選課程可查看詳細資訊。": "Shows only the courses you teach. Click one for details.",
     "這一週沒有你授課的課程": "You have no classes this week", "這一週沒有已選的課程": "You have no enrolled classes this week", "節": "Period", "時間": "Time", "待排定": "Unscheduled",
+    // 逾時未還、單次停課（12/23）
+    "你有逾時未還的借用，歸還前不能再申請": "You have an overdue booking. Return it before making a new request.",
+    "請把鑰匙／器材交還管理員，管理員確認歸還後就能再申請。": "Return the key and equipment to the admin. You can book again once the return is confirmed.",
+    "查看我的借用": "View my bookings",
+    "停課": "Cancelled", "停課通知": "Cancelled classes", "停課（點選課程可停課或恢復）": "Cancelled (click a class to cancel or restore it)",
+    "這次停課": "Cancel this class", "恢復上課": "Restore class", "這次上課": "This class", "確定停課": "Cancel class",
+    "停課原因（選填，學生會看到）": "Reason (optional, students will see it)", "老師請假": "Teacher on leave", "校外參訪": "Field trip", "補假": "Public holiday",
+    "只能調整自己的課程": "You can only change your own courses", "這次上課的日期已經過了，不能再調整": "This class has already passed and can't be changed",
+    "停課原因不可超過 200 字": "The reason can't be longer than 200 characters",
+    // 先前漏翻的介面文字
+    "新增器材名稱": "New item name", "日期時段": "Date & time", "物品": "Items", "器材": "Equipment", "其他": "Other", "其他教室": "Other rooms",
+    "沒有符合條件的紀錄": "No matching records", "沒有符合條件的課程": "No matching courses", "目前還沒有任何借用申請": "No booking requests yet",
+    "你還沒有借用紀錄，從上方開始申請吧！": "You have no bookings yet. Start with the form above.", "不同意取消": "Decline cancellation",
+    "確認已將鑰匙／器材交給借用人？": "Have you handed the key and equipment to the borrower?", "確認已收回鑰匙／器材？": "Have you received the key and equipment back?",
+    "僅借用物品，不會佔用教室": "Equipment only; no room will be reserved", "目前沒有開放選課的課程": "No courses are open for enrollment",
+    "請選擇教室": "Choose a room", "目前沒有需要排定的課程。": "No courses need scheduling right now.",
+    "複製這間教室的網址": "Copy this room's link", "上一張": "Previous", "下一張": "Next", "360° 實景": "360° view", "人": "people",
+    "國立暨南國際大學": "National Chi Nan University",
     // 星期
     "星期一": "Monday", "星期二": "Tuesday", "星期三": "Wednesday", "星期四": "Thursday", "星期五": "Friday", "星期六": "Saturday", "星期日": "Sunday",
 
@@ -402,7 +420,32 @@
   };
 
   const WD = { "日": "Sun", "一": "Mon", "二": "Tue", "三": "Wed", "四": "Thu", "五": "Fri", "六": "Sat" };
+  // 逾時多久、日期後面的星期、停課原因（常用選項才翻，自己輸入的原因照原文顯示）
+  const UNIT = { "分鐘": "min", "小時": "hr", "天": "day" };
+  const late = (s) => s.replace(/(\d+) (分鐘|小時|天)/, (m, n, u) => `${n} ${UNIT[u]}${u === "天" && n !== "1" ? "s" : ""}`);
+  const wday = (s) => s.replace(/（([日一二三四五六])）/, (m, d) => ` (${WD[d]}) `).replace(/（/g, " (").replace(/）/g, ")");
+  const why = (s) => (D[s] !== undefined ? D[s] : s);
   const PATTERNS = [
+    // 逾時未還
+    [/^你有 (\d+) 筆借用逾時未還，歸還前不能再申請新的借用。$/, (m, n) => `You have ${n} overdue booking${n === "1" ? "" : "s"}. Return ${n === "1" ? "it" : "them"} before making a new request.`],
+    [/^#(\d+) (.+?)\s(\d{4}-\d\d-\d\d) (\d\d:\d\d) 到期，已逾時 (.+)$/, (m, id, room, d, t, l) => `#${id} ${why(room)}, due ${d} ${t}, overdue by ${late(l)}`],
+    [/^你有 (\d+) 筆逾時未還的借用（#(\d+) (.+?)，(\S+) (\S+) 到期），請先歸還，管理員確認後就能再申請$/, (m, n, id, room, d, t) => `You have ${n} overdue booking${n === "1" ? "" : "s"} (#${id} ${why(room)}, due ${d} ${t}). Return ${n === "1" ? "it" : "them"} first; you can book again once the admin confirms.`],
+    [/^已逾時 (.+)$/, (m, l) => `Overdue by ${late(l)}`],
+    [/^逾時 (.+)歸還$/, (m, l) => `Returned ${late(l)} late`],
+    [/^(\d+) 筆逾時未還$/, (m, n) => `${n} overdue`],
+    [/^借出 ([\d\/: ]+)(?:・歸還 ([\d\/: ]+))?$/, (m, a, b) => `Lent ${a}${b ? ` · Returned ${b}` : ""}`],
+    [/^歸還 ([\d\/: ]+)$/, (m, b) => `Returned ${b}`],
+    // 選單上的待審核提示
+    [/^(\d+) 筆待審核申請(?:、(\d+) 筆取消申請)?$/, (m, a, b) => `${a} pending request${a === "1" ? "" : "s"}${b ? `, ${b} cancellation request${b === "1" ? "" : "s"}` : ""}`],
+    [/^(\d+) 筆取消申請$/, (m, b) => `${b} cancellation request${b === "1" ? "" : "s"}`],
+    // 單次停課
+    [/^停課：([\s\S]+)$/, (m, r) => `Cancelled: ${why(r)}`],
+    [/^(\d{4}-\d\d-\d\d) 停課(?:：([\s\S]+))?$/, (m, d, r) => `${d} cancelled${r ? `: ${why(r)}` : ""}`],
+    [/^「([\s\S]+)」\n(.+)\n\n只有這一次停課，其他週照常上課。教室會保留，選課的學生會在課表上看到。$/, (m, c, w) => `“${c}”\n${wday(w)}\n\nOnly this class is cancelled; other weeks go ahead as usual. The room stays reserved, and enrolled students will see it on their timetable.`],
+    [/^「([\s\S]+)」\n(.+)\n\n確定要恢復這次上課嗎？$/, (m, c, w) => `“${c}”\n${wday(w)}\n\nRestore this class?`],
+    [/^已停課：(.+) (\d{4}-\d\d-\d\d)$/, (m, c, d) => `Class cancelled: ${c} ${d}`],
+    [/^已恢復上課：(.+) (\d{4}-\d\d-\d\d)$/, (m, c, d) => `Class restored: ${c} ${d}`],
+    [/^「(.+)」在 (\S+) 沒有上課，請重新整理$/, (m, c, d) => `“${c}” has no class on ${d}. Refresh the page.`],
     [/^共 (\d+) 個空間$/, (m, n) => `${n} rooms`],
     [/剩 (\d+) \/ (\d+)/g, (m, a, b) => `${a} of ${b} left`],
     [/(\d+) 個待審核/g, (m, n) => `${n} pending`],
