@@ -561,7 +561,7 @@ def clean_course(cur, data: CourseIn, user, existing=None) -> dict:
         raise HTTPException(400, f"志願最多 {MAX_PREFERENCES} 個")
     if len(set(prefs)) != len(prefs):
         raise HTTPException(400, "同一門課的教室志願不可重複")
-    cur.execute("SELECT id FROM rooms WHERE id = ANY(%s)", (prefs,))
+    cur.execute("SELECT id FROM rooms WHERE id = ANY(%s) AND bookable AND NOT hidden", (prefs,))
     if len(cur.fetchall()) != len(prefs):
         raise HTTPException(400, "志願中有不存在的教室")
 
@@ -725,7 +725,7 @@ def schedule_page(request: Request):
 def schedule_rooms(request: Request):
     require_login(request)
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT id, room_code, name FROM rooms ORDER BY room_code")
+        cur.execute("SELECT id, room_code, name FROM rooms WHERE bookable AND NOT hidden ORDER BY room_code")
         return cur.fetchall()
 
 

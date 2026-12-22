@@ -267,6 +267,8 @@ ALTER TABLE rooms ADD COLUMN IF NOT EXISTS map_x       REAL;
 ALTER TABLE rooms ADD COLUMN IF NOT EXISTS map_y       REAL;
 ALTER TABLE rooms ADD COLUMN IF NOT EXISTS map_w       REAL;
 ALTER TABLE rooms ADD COLUMN IF NOT EXISTS map_h       REAL;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS bookable    BOOLEAN NOT NULL DEFAULT TRUE;   -- 是否開放借用
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS hidden      BOOLEAN NOT NULL DEFAULT FALSE;  -- 隱藏：不出現在列表、詳情與平面圖（僅管理員看得到）
 
 -- 記錄已執行過的一次性資料調整，確保每個調整只會執行一次
 CREATE TABLE IF NOT EXISTS spaces_migrations (
@@ -372,6 +374,14 @@ DEFAULT_AMENITIES = [
 ]
 
 
+# 辦公室類空間：不開放借用、也不對外顯示（管院辦公室／系辦〔原國企系辦〕、主任辦公室、學會辦公室）
+HIDDEN_ROOMS = ("管428", "管429", "管431")
+
+
+def migrate_20261222_hide_offices(cur):
+    cur.execute("UPDATE rooms SET hidden = TRUE, bookable = FALSE WHERE room_code = ANY(%s)", (list(HIDDEN_ROOMS),))
+
+
 def migrate_20261218_default_amenities(cur):
     """尚未填寫設備的空間，依類型帶入常見設備。"""
     cur.execute("SELECT id, room_type, name FROM rooms WHERE equipment IS NULL OR btrim(equipment) = ''")
@@ -414,6 +424,8 @@ def ensure_schema():
             migrate_20261218_remove_5f(cur)
         if _run_once(cur, "20261218_default_amenities"):
             migrate_20261218_default_amenities(cur)
+        if _run_once(cur, "20261222_hide_offices"):
+            migrate_20261222_hide_offices(cur)
 
         # 補上尚未定位的平面圖座標（只限沒有官方平面圖的樓層，官方圖由管理員點選位置）
         cur.execute("SELECT DISTINCT building, floor FROM rooms WHERE map_x IS NULL")
@@ -483,7 +495,7 @@ LEFT JOIN LATERAL (
     return f"""
 SELECT * FROM (
 SELECT r.id, r.room_code, r.name, r.building, r.floor, r.room_type, r.capacity,
-       r.equipment, r.description, r.map_x, r.map_y, r.map_w, r.map_h,
+       r.equipment, r.description, r.map_x, r.map_y, r.map_w, r.map_h, r.bookable, r.hidden,
        (p.room_id IS NOT NULL) AS has_panorama,
        cur_b.end_time AS booking_until,{course_cols}
        (SELECT count(*) FROM bookings b
@@ -517,6 +529,10 @@ def courses_ready(cur) -> bool:
     return cur.fetchone()["ok"]
 
 
+def is_admin(request: Optional[Request]) -> bool:
+    return bool(request) and (request.session.get("user") or {}).get("role") == "admin"
+
+
 def now_params() -> dict:
     now = datetime.now(TW_TZ)
     return {"today": now.date(), "now": now.time().replace(microsecond=0)}
@@ -529,6 +545,7 @@ def sample_panorama():
 
 @router.get("/api/spaces")
 def list_spaces(
+    request: Request = None,
     building: Optional[str] = None,
     floor: Optional[str] = None,
     room_type: Optional[str] = None,
@@ -537,6 +554,8 @@ def list_spaces(
     available_now: bool = False,
 ):
     where, params = [], now_params()
+    if not is_admin(request):
+        where.append("NOT r0.hidden")
     if building:
         where.append("r0.building = %(building)s"); params["building"] = building
     if floor:
@@ -546,8 +565,10 @@ def list_spaces(
     if min_capacity:
         where.append("r0.capacity >= %(min_capacity)s"); params["min_capacity"] = min_capacity
     if q:
-        where.append("(r0.room_code ILIKE %(q)s OR r0.name ILIKE %(q)s OR r0.equipment ILIKE %(q)s OR r0.description ILIKE %(q)s)")
-        params["q"] = f"%{q.strip()}%"
+        # 只比對教室編號的開頭：「12」→ 管12x；「管1」「b1」也可以
+        code = re.sub(r"^管", "", q.strip()).upper()
+        where.append("upper(regexp_replace(r0.room_code, '^管', '')) LIKE %(q)s")
+        params["q"] = code.replace("%", "").replace("_", "") + "%"
     if available_now:
         where.append("NOT st.in_use")
     with get_conn() as conn, conn.cursor() as cur:
@@ -586,7 +607,7 @@ def spaces_meta():
             floors.setdefault(r["building"], []).append(r["floor"])
         for b in floors:
             floors[b].sort(key=lambda f: (0, f) if f.startswith("B") else (1, f))
-        cur.execute("SELECT DISTINCT room_type FROM rooms WHERE room_type IS NOT NULL ORDER BY room_type")
+        cur.execute("SELECT DISTINCT room_type FROM rooms WHERE room_type IS NOT NULL AND NOT hidden ORDER BY room_type")
         types = [r["room_type"] for r in cur.fetchall()]
     plans = {f"{b}|{f}": url for (b, f), url in FLOOR_PLANS.items()}
     content = {f"{b}|{f}": rng for (b, f), rng in PLAN_CONTENT.items()}
@@ -598,11 +619,11 @@ def spaces_meta():
 
 
 @router.get("/api/spaces/{room_id}")
-def get_space(room_id: int):
+def get_space(room_id: int, request: Request):
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(build_list_sql(courses_ready(cur)) + " WHERE r0.id = %(id)s", {**now_params(), "id": room_id})
         row = cur.fetchone()
-    if not row:
+    if not row or (row["hidden"] and not is_admin(request)):
         raise HTTPException(404, "找不到該空間")
     row.update(official_photos(row["room_code"]))
     return row
@@ -618,6 +639,10 @@ def space_bookings(room_id: int, request: Request, week_start: Optional[date] = 
     end = start + timedelta(days=6)
     show_name = bool(request.session.get("user"))
     with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT hidden FROM rooms WHERE id = %s", (room_id,))
+        room = cur.fetchone()
+        if not room or (room["hidden"] and not is_admin(request)):
+            raise HTTPException(404, "找不到該空間")
         cur.execute(
             """SELECT b.id, b.booking_date, b.start_time, b.end_time, b.status, u.name AS user_name,
                       COALESCE(array_agg(bi.item_name || CASE WHEN COALESCE(bi.quantity, 1) > 1 THEN ' ×' || bi.quantity ELSE '' END) FILTER (WHERE bi.item_name IS NOT NULL), '{}') AS items
@@ -690,6 +715,8 @@ class SpaceIn(BaseModel):
     map_y: Optional[float] = Field(None, ge=0, le=PLAN_H)
     map_w: Optional[float] = Field(None, ge=0, le=PLAN_W)
     map_h: Optional[float] = Field(None, ge=0, le=PLAN_H)
+    bookable: bool = True
+    hidden: bool = False
 
 
 def _clean(data: SpaceIn) -> dict:
@@ -710,9 +737,10 @@ def create_space(data: SpaceIn, request: Request):
         with get_conn() as conn, conn.cursor() as cur:
             cur.execute(
                 """INSERT INTO rooms (room_code, name, building, floor, room_type, capacity,
-                                      equipment, description, map_x, map_y, map_w, map_h)
+                                      equipment, description, map_x, map_y, map_w, map_h, bookable, hidden)
                    VALUES (%(room_code)s, %(name)s, %(building)s, %(floor)s, %(room_type)s, %(capacity)s,
-                           %(equipment)s, %(description)s, %(map_x)s, %(map_y)s, %(map_w)s, %(map_h)s)
+                           %(equipment)s, %(description)s, %(map_x)s, %(map_y)s, %(map_w)s, %(map_h)s,
+                           %(bookable)s, %(hidden)s)
                    RETURNING id""",
                 d,
             )
@@ -732,7 +760,8 @@ def update_space(room_id: int, data: SpaceIn, request: Request):
                 """UPDATE rooms SET room_code=%(room_code)s, name=%(name)s, building=%(building)s,
                        floor=%(floor)s, room_type=%(room_type)s, capacity=%(capacity)s,
                        equipment=%(equipment)s, description=%(description)s,
-                       map_x=%(map_x)s, map_y=%(map_y)s, map_w=%(map_w)s, map_h=%(map_h)s
+                       map_x=%(map_x)s, map_y=%(map_y)s, map_w=%(map_w)s, map_h=%(map_h)s,
+                       bookable=%(bookable)s, hidden=%(hidden)s
                    WHERE id=%(id)s RETURNING id""",
                 d,
             )
