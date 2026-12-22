@@ -9,6 +9,7 @@
 - 上課時間以學校節次為單位（PERIODS：x y a b c d z e f g h i j k l m）；
   勾選不連續的節次時自動拆成多門課（例如 ab、e 各一門）
 - 管理員（role == 'admin'）可管理所有課程、指派老師、手動指定排定教室
+- 授課老師與管理員可以把某一次上課設為停課並填寫原因，也可以恢復；停課時教室仍保留，不開放借用
 
 資料表（啟動時由 ensure_schema() 自動建立，可重複執行；SQL 另存於 db/module3_schedule.sql）
 - courses：課程與排定結果（assigned_room_id / status / assigned_rank）
@@ -16,6 +17,7 @@
 - course_enrollments：學生選課（course_id, student_id, 加選當下的時間／教室快照）
 - course_departments：開課系所（course_id, department），系所清單見 DEPARTMENTS
 - course_limits：老師設定的選課人數上限（course_id, max_students），沒有資料 = 以教室容量為準
+- course_cancellations：單次停課（course_id, class_date, reason），刪除該筆 = 恢復上課
 - 只讀取共用的 users / rooms / bookings，不更動其欄位
 
 學生（role == 'user'）可加選／退選已排定教室的課程，並查看、列印自己的週課表，或匯出行事曆檔（.ics）；
@@ -164,6 +166,15 @@ CREATE TABLE IF NOT EXISTS course_departments (
 CREATE TABLE IF NOT EXISTS course_limits (
     course_id    INT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
     max_students INT NOT NULL CHECK (max_students >= 1)
+);
+
+CREATE TABLE IF NOT EXISTS course_cancellations (
+    course_id    INT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    class_date   DATE NOT NULL,
+    reason       VARCHAR(200),
+    cancelled_by INT REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (course_id, class_date)
 );
 """
 
@@ -505,6 +516,10 @@ class LimitIn(BaseModel):
     max_students: Optional[int] = None      # None = 取消自訂上限，以教室容量為準
 
 
+class CancelClassIn(BaseModel):
+    reason: Optional[str] = None            # 停課原因（選填，學生看得到）
+
+
 class MoveIn(BaseModel):
     day_delta: int = 0                      # 拖曳移動的天數（每週重複課程會整個系列一起移動）
     start_time: Optional[time] = None
@@ -649,6 +664,45 @@ def save_limit(cur, course_id: int, max_students: Optional[int]):
         """INSERT INTO course_limits (course_id, max_students) VALUES (%s, %s)
            ON CONFLICT (course_id) DO UPDATE SET max_students = EXCLUDED.max_students""",
         (course_id, max_students),
+    )
+
+
+def load_cancellations(cur, course_ids: list, since: Optional[date] = None) -> dict:
+    """course_id -> {停課日期: 原因}；給 since 就只取該日（含）之後的。"""
+    if not course_ids:
+        return {}
+    cur.execute(
+        """SELECT course_id, class_date, reason FROM course_cancellations
+           WHERE course_id = ANY(%s) AND class_date >= %s ORDER BY class_date""",
+        (list(course_ids), since or date.min),
+    )
+    out = {}
+    for r in cur.fetchall():
+        out.setdefault(r["course_id"], {})[r["class_date"]] = r["reason"] or ""
+    return out
+
+
+def shift_cancellations(cur, course_id: int, days: int):
+    """整個系列移動幾天時，停課的那幾次也跟著移動。先刪再加，避免移動途中日期互相重複。"""
+    if not days:
+        return
+    cur.execute("DELETE FROM course_cancellations WHERE course_id = %s RETURNING class_date, reason, cancelled_by",
+                (course_id,))
+    for r in cur.fetchall():
+        cur.execute(
+            "INSERT INTO course_cancellations (course_id, class_date, reason, cancelled_by) VALUES (%s, %s, %s, %s)",
+            (course_id, r["class_date"] + timedelta(days=days), r["reason"], r["cancelled_by"]),
+        )
+
+
+def prune_cancellations(cur, course_id: int):
+    """修改上課日期後，清掉已經不是上課日的停課紀錄。"""
+    cur.execute(
+        """DELETE FROM course_cancellations x USING courses c
+           WHERE c.id = x.course_id AND c.id = %s
+             AND NOT (x.class_date BETWEEN c.course_date AND COALESCE(c.repeat_until, c.course_date)
+                      AND (x.class_date - c.course_date) %% 7 = 0)""",
+        (course_id,),
     )
 
 
@@ -816,13 +870,17 @@ def calendar_events(
         rows = select_courses(cur, teacher_id=teacher_id, room_id=room_id,
                               start=start, end=end - timedelta(days=1))
         conflicts = conflict_index(compute_conflicts(cur))
+        cancelled = load_cancellations(cur, [c["id"] for c in rows], since=start)
     events = []
     for c in rows:
         course = present(user, c)
         first_pref = c["preferences"][0] if c["preferences"] else None
         for d in occurrences(c, start, end):
             reasons = sorted({why for s, e, why in conflicts.get(c["id"], []) if s <= d <= e})
+            off = cancelled.get(c["id"], {}).get(d)
             events.append({
+                "cancelled": off is not None,
+                "cancel_reason": off or None,
                 "conflict": bool(reasons),
                 "conflict_reasons": reasons,
                 "id": f"{c['id']}_{d.isoformat()}",
@@ -915,6 +973,7 @@ def update_course(course_id: int, data: CourseIn, request: Request):
                    WHERE id = %s""",
                 (course_id,),
             )
+        prune_cancellations(cur, course_id)
         save_preferences(cur, course_id, d["preferences"])
         save_department(cur, course_id, d["department"])
         save_limit(cur, course_id, d["max_students"])
@@ -936,6 +995,47 @@ def set_course_limit(course_id: int, data: LimitIn, request: Request):
             raise HTTPException(403, "只能修改自己的課程")
         save_limit(cur, course_id, limit)
         return present(user, fetch_course(cur, course_id))
+
+
+def editable_class(cur, user, course_id: int, class_date: date) -> dict:
+    """停課／恢復前的共同檢查：是自己的課、那天真的有上課、而且還沒過。"""
+    course = fetch_course(cur, course_id)
+    if not can_edit(user, course):
+        raise HTTPException(403, "只能調整自己的課程")
+    if not occurrences(course, class_date, class_date + timedelta(days=1)):
+        raise HTTPException(400, f"「{course['course_name']}」在 {class_date} 沒有上課，請重新整理")
+    if class_date < date.today():
+        raise HTTPException(400, "這次上課的日期已經過了，不能再調整")
+    return course
+
+
+@router.put("/api/schedule/courses/{course_id}/cancellations/{class_date}")
+def cancel_class(course_id: int, class_date: date, data: CancelClassIn, request: Request):
+    """單次停課：只影響這一次，其他週照常；教室仍保留。已停課時再送出 = 修改原因。"""
+    user = require_editor(request)
+    reason = (data.reason or "").strip() or None
+    if reason and len(reason) > 200:
+        raise HTTPException(400, "停課原因不可超過 200 字")
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT id FROM courses WHERE id = %s FOR UPDATE", (course_id,))   # 避免同時有人改上課日期
+        editable_class(cur, user, course_id, class_date)
+        cur.execute(
+            """INSERT INTO course_cancellations (course_id, class_date, reason, cancelled_by) VALUES (%s, %s, %s, %s)
+               ON CONFLICT (course_id, class_date) DO UPDATE
+               SET reason = EXCLUDED.reason, cancelled_by = EXCLUDED.cancelled_by, created_at = now()""",
+            (course_id, class_date, reason, user["id"]),
+        )
+    return {"course_id": course_id, "class_date": class_date, "cancelled": True, "reason": reason}
+
+
+@router.delete("/api/schedule/courses/{course_id}/cancellations/{class_date}")
+def restore_class(course_id: int, class_date: date, request: Request):
+    """恢復上課。"""
+    user = require_editor(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        editable_class(cur, user, course_id, class_date)
+        cur.execute("DELETE FROM course_cancellations WHERE course_id = %s AND class_date = %s", (course_id, class_date))
+    return {"course_id": course_id, "class_date": class_date, "cancelled": False}
 
 
 @router.delete("/api/schedule/courses/{course_id}")
@@ -1115,6 +1215,7 @@ def move_course(course_id: int, data: MoveIn, request: Request):
                WHERE id = %s""",
             (new_date, new_until, start_t, end_t, status, room_id, rank, course_id),
         )
+        shift_cancellations(cur, course_id, data.day_delta)
         result = present(user, fetch_course(cur, course_id))
         result["room_released"] = room_released
         result["message"] = message
@@ -1312,7 +1413,11 @@ def my_enrollments(request: Request):
     today = date.today()
     with get_conn() as conn, conn.cursor() as cur:
         mine = my_enrolled_rows(cur, user["id"])
-    return [student_course(r, mine, today) for r in mine]
+        cancelled = load_cancellations(cur, [r["id"] for r in mine], since=today)
+    # cancellations：今天以後的停課，讓學生在「我的課表」上方一次看到
+    return [dict(student_course(r, mine, today),
+                 cancellations=[{"date": d, "reason": why or None} for d, why in cancelled.get(r["id"], {}).items()])
+            for r in mine]
 
 
 @router.post("/api/schedule/enrollments")
@@ -1435,13 +1540,19 @@ def my_calendar_events(request: Request, start: date, end: date):
     today = date.today()
     with get_conn() as conn, conn.cursor() as cur:
         mine = my_enrolled_rows(cur, user["id"])
+        cancelled = load_cancellations(cur, [r["id"] for r in mine], since=start)
     events = []
     for row in mine:
         course = student_course(row, mine, today)
         for d in occurrences(row, start, end):
+            off = cancelled.get(row["id"], {}).get(d)
+            # 這次或對方那次停課，就不算時間衝突
             reasons = [f"與「{c['course_name']}」時間衝突" for c in course["conflicts"]
-                       if c["overlap_start"] <= d <= c["overlap_end"]]
+                       if off is None and c["overlap_start"] <= d <= c["overlap_end"]
+                       and d not in cancelled.get(c["course_id"], {})]
             events.append({
+                "cancelled": off is not None,
+                "cancel_reason": off or None,
                 "conflict": bool(reasons),
                 "conflict_reasons": reasons,
                 "id": f"{row['id']}_{d.isoformat()}",
@@ -1485,11 +1596,15 @@ def ics_fold(line: str) -> str:
     return "\r\n ".join(parts)
 
 
-def build_ics(courses: list, now: datetime) -> str:
-    """每門課一個事件；每週重複的課程用 RRULE 表示。"""
+def build_ics(courses: list, now: datetime, cancelled: Optional[dict] = None) -> str:
+    """每門課一個事件；每週重複的課程用 RRULE 表示，停課的那幾次用 EXDATE 排除。"""
+    cancelled = cancelled or {}
     lines = list(ICS_HEADER)
     stamp = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     for c in courses:
+        off = cancelled.get(c["id"], {})
+        if not c["repeat_until"] and c["course_date"] in off:
+            continue                              # 單次課程停課：不匯出
         day = c["course_date"].strftime("%Y%m%d")
         assigned = c["status"] == "assigned"
         room = " ".join(x for x in (c["assigned_room_code"], c["assigned_room_name"]) if x) if assigned else "教室待排定"
@@ -1506,6 +1621,8 @@ def build_ics(courses: list, now: datetime) -> str:
         if c["repeat_until"]:
             weeks = (c["repeat_until"] - c["course_date"]).days // 7 + 1
             lines.append(f"RRULE:FREQ=WEEKLY;COUNT={weeks}")
+            lines += [f"EXDATE;TZID=Asia/Taipei:{d.strftime('%Y%m%d')}T{c['start_time'].strftime('%H%M%S')}"
+                      for d in sorted(off)]
         lines += [
             f"SUMMARY:{ics_escape(c['course_name'])}",
             f"LOCATION:{ics_escape(room)}",
@@ -1522,10 +1639,11 @@ def export_my_calendar(request: Request):
     user = require_student(request)
     with get_conn() as conn, conn.cursor() as cur:
         mine = my_enrolled_rows(cur, user["id"])
+        cancelled = load_cancellations(cur, [r["id"] for r in mine])
     if not mine:
         raise HTTPException(404, "你還沒有選課，沒有課表可以匯出")
     return Response(
-        content=build_ics(mine, datetime.now(timezone.utc)),
+        content=build_ics(mine, datetime.now(timezone.utc), cancelled),
         media_type="text/calendar; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="my-timetable.ics"'},
     )

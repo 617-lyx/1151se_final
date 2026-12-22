@@ -54,6 +54,9 @@
         .todo .t { font-weight: 700; color: var(--ink); }
         .todo a { text-decoration: none; padding: 7px 13px; border-radius: 3px; background: var(--brand-soft); color: var(--brand); font-weight: 700; font-size: .9rem; }
         .todo a.hot { background: #f6efdc; color: #7a4f12; }
+        .todo a.late { background: #f7e6e4; color: #9b2219; }
+        .late-banner { margin-top: 18px; padding: 14px 18px; border: 1px solid #e3b7b2; border-left: 4px solid #b3261e; border-radius: 3px; background: #f7e6e4; color: #7f1d16; line-height: 1.7; }
+        .late-banner a { color: inherit; font-weight: 700; }
         .todo .empty { color: var(--muted); font-size: .9rem; }
 
         .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
@@ -81,6 +84,8 @@
                 {% endif %}
             </div>
         </section>
+
+        <div class="late-banner" id="lateBanner" role="alert" hidden></div>
 
         <div class="stats" id="stats">
             <a class="stat green" href="/spaces?free=1"><div class="n" id="sFree"><span class="skeleton"></span></div><div class="l">間教室目前空閒</div></a>
@@ -145,11 +150,20 @@
             set("sBusy", d.in_use);
             set("sCourses", d.courses_today);
             set("sBookings", d.bookings_today);
+            const late = (d.mine && d.mine.overdue) || [];
+            if (late.length) {
+                const box = document.getElementById("lateBanner");
+                box.innerHTML = `<b>你有 ${late.length} 筆借用逾時未還，歸還前不能再申請新的借用。</b><br>` +
+                    late.map((b) => `#${UI.esc(b.id)} ${UI.esc(b.room_code)}　${UI.esc(b.booking_date)} ${UI.esc(b.end_time)} 到期，已逾時 ${UI.esc(b.late_text)}`).join("<br>") +
+                    `<br><a href="/booking">查看我的借用</a>`;
+                box.hidden = false;
+            }
             const body = document.getElementById("todoBody");
             if (body) {
                 const links = [];
                 if (d.pending_accounts) links.push(`<a class="hot" href="/admin/users">${d.pending_accounts} 個帳號待審核</a>`);
                 if (d.pending_bookings) links.push(`<a class="hot" href="/booking">${d.pending_bookings} 筆借用待審核</a>`);
+                if (d.overdue) links.push(`<a class="late" href="/booking">${d.overdue} 筆逾時未還</a>`);
                 if (d.borrowed) links.push(`<a href="/booking">${d.borrowed} 筆借出中待歸還</a>`);
                 if (d.mine && d.mine.pending) links.push(`<a href="/booking">你有 ${d.mine.pending} 筆申請審核中</a>`);
                 if (d.mine && d.mine.upcoming) links.push(`<a href="/booking">你有 ${d.mine.upcoming} 筆即將到來的借用</a>`);

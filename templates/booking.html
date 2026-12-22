@@ -137,6 +137,8 @@
     .b-rejected { background: #f7e6e4; color: #9b2219; } .b-borrowed { background: #e6eee9; color: #356457; }
     .b-returned { background: #efebe0; color: #4f4b43; } .b-cancelled { background: #ddd6c6; color: #736e62; }
     .b-course { background: #f1ecf4; color: #6a4a7c; } .b-overdue { background: #ecd6b5; color: #8a4a1c; margin-left: 4px; }
+    .late-banner { margin-bottom: 16px; padding: 14px 18px; border: 1px solid #e3b7b2; border-left: 4px solid #b3261e; border-radius: 3px; background: #f7e6e4; color: #7f1d16; line-height: 1.7; }
+    .comment.late { color: #9b2219; }
     .comment { display: block; font-size: .8rem; color: var(--muted); margin-top: 4px; max-width: 260px; }
     .act { padding: 6px 11px; border: none; border-radius: 3px; font-size: .82rem; font-weight: 700; cursor: pointer; margin: 2px 4px 2px 0; }
     .act.ok { background: #3f7d4e; color: #fff; } .act.no { background: #c0392b; color: #fff; }
@@ -208,6 +210,7 @@
         </form>
       </section>
       {% else %}
+      <div class="late-banner" id="lateBanner" role="alert" hidden></div>
       <div class="grid-two">
         <section class="card">
           <h2>申請借用</h2>
@@ -315,15 +318,28 @@
     let filter = IS_ADMIN ? "pending" : "active";
     let weekStart = null;
     let refreshRoomFn = async () => {};   // 申請表單存在時，指向「重新查詢教室狀況」
+    let checkSlotFn = () => {};           // 申請表單存在時，指向「重新檢查能不能送出」
 
-    // 逾時未還：借出中，且借用日期已過，或今天已過結束時間
-    function isOverdue(b) {
-      if (b.status !== "borrowed") return false;
-      const d = String(b.booking_date);
-      if (d < TODAY) return true;
-      if (d > TODAY) return false;
-      const now = new Date();
-      return now.getHours() * 60 + now.getMinutes() > toMin(b.end_time);
+    // 逾時未還由後端判斷（含寬限時間），畫面與「能不能申請」用同一套規則
+    const isOverdue = (b) => !!b.overdue;
+    const myOverdue = () => ALL.filter((b) => b.user_id === ME && isOverdue(b));
+    const when = (t) => new Date(t).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Taipei" });
+    // 實際借出、歸還時間；歸還後仍會標出當時逾時多久
+    function handoverNote(b) {
+      const times = [b.borrowed_at ? `借出 ${when(b.borrowed_at)}` : "", b.returned_at ? `歸還 ${when(b.returned_at)}` : ""].filter(Boolean).join("・");
+      return (b.late_text ? `<span class="comment late">${b.status === "returned" ? "逾時" : "已逾時"} ${esc(b.late_text)}${b.status === "returned" ? "歸還" : ""}</span>` : "") +
+             (times ? `<span class="comment">${esc(times)}</span>` : "");
+    }
+    let lateShown = 0;
+    function renderLateBanner() {
+      const box = $("lateBanner");
+      if (!box) return;
+      const late = myOverdue();
+      box.hidden = !late.length;
+      box.innerHTML = late.length ? `<b>你有 ${late.length} 筆借用逾時未還，歸還前不能再申請新的借用。</b><br>` +
+        late.map((b) => `#${esc(b.id)} ${esc(b.room_code)}　${esc(b.booking_date)} ${esc(hm(b.end_time))} 到期，已逾時 ${esc(b.late_text)}`).join("<br>") +
+        `<br>請把鑰匙／器材交還管理員，管理員確認歸還後就能再申請。` : "";
+      if (late.length !== lateShown) { lateShown = late.length; checkSlotFn(); }
     }
     function matchFilter(b, f) {
       if (f === "all") return true;
@@ -385,6 +401,7 @@
           <td data-l="日期時段"><div>${esc(b.booking_date)}</div><div class="muted">${esc(hm(b.start_time))}–${esc(hm(b.end_time))}</div></td>
           <td data-l="物品">${items}</td>
           <td data-l="狀態">${badge(b.status)}${overdue ? '<span class="badge b-overdue">逾時未還</span>' : ""}
+            ${handoverNote(b)}
             ${b.cancel_requested_at && b.status === "approved" ? '<span class="badge b-cancelreq">取消申請中</span>' : ""}
             ${b.review_comment ? `<span class="comment">${esc(b.review_comment)}</span>` : ""}
             ${b.cancel_reason ? `<span class="comment reason">取消原因：${esc(b.cancel_reason)}</span>` : ""}
@@ -401,6 +418,7 @@
         $("sToday").textContent = ALL.filter((b) => b.status === "approved" && String(b.booking_date) === TODAY).length;
         $("sBorrowed").textContent = n("borrowed");
         $("sOverdue").textContent = n("overdue");
+        if (window.setBookingBadge) setBookingBadge(n("pending"), cr);   // 上方選單的待審核數字
       }
     }
 
@@ -408,6 +426,7 @@
       try {
         ALL = await UI.api("/api/bookings");
         render();
+        renderLateBanner();
         $("updatedAt").textContent = `更新於 ${new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
       } catch (e) {
         if (!silent) {
@@ -509,7 +528,7 @@
       const head = ["編號", "空間", "借用人", "日期", "開始", "結束", "物品／課程", "狀態", "審核意見"];
       const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
       const lines = [head.map(q).join(",")].concat(rows.map((b) => [b.id, b.room_code, b.user_name, b.booking_date, hm(b.start_time), hm(b.end_time),
-        b.source === "course" ? b.title : (b.items || []).join("、"), (STATUS[b.status] || [b.status])[0] + (isOverdue(b) ? "（逾時未還）" : ""), b.review_comment].map(q).join(",")));
+        b.source === "course" ? b.title : (b.items || []).join("、"), (STATUS[b.status] || [b.status])[0] + (isOverdue(b) ? "（逾時未還）" : b.late_text ? `（逾時 ${b.late_text}歸還）` : ""), b.review_comment].map(q).join(",")));
       const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
@@ -616,6 +635,7 @@
         }
         const sp = state !== "bad" && stockProblem();
         if (sp) { state = "bad"; msg = sp; }
+        if (myOverdue().length) { state = "bad"; msg = "你有逾時未還的借用，歸還前不能再申請"; }
         $("availMsg").className = `avail ${state}`;
         $("availMsg").textContent = msg;
         btn.disabled = state === "bad";
@@ -791,6 +811,7 @@
       });
 
       refreshRoomFn = refreshRoom;
+      checkSlotFn = checkSlot;
       loadRooms();
     }
 
