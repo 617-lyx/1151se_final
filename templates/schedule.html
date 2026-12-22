@@ -404,6 +404,35 @@
     .btn-ack:hover { background-color: #ea580c; }
     .fc .fc-event.ev-changed { outline: 2px dashed #c0702a; outline-offset: -2px; }
 
+    /* 節次 × 星期 課表（學生「我的課表」、教師「週課表」與列印共用） */
+    .pgrid-wrap { overflow-x: auto; }
+    .pgrid { width: 100%; min-width: 760px; border-collapse: collapse; table-layout: fixed; background: #fff; }
+    .pgrid th, .pgrid td { border: 1px solid #3a3832; text-align: center; vertical-align: middle; padding: 3px; }
+    .pgrid thead th { font-family: var(--serif); font-weight: 600; font-size: .95rem; padding: 6px 3px; background: #fbfaf5; color: #1f2622; }
+    .pgrid thead th small { display: block; font-family: var(--font); font-weight: 400; font-size: .72rem; color: #736e62; }
+    .pgrid thead th.today { background: #1f2622; color: #fff; }
+    .pgrid thead th.today small { color: #d3cbb9; }
+    .pgrid col.c-code { width: 44px; } .pgrid col.c-time { width: 60px; }
+    .pgrid .pg-code { font-family: var(--serif); font-size: 1.05rem; color: #1f2622; }
+    .pgrid .pg-time { font-variant-numeric: tabular-nums; font-size: .78rem; line-height: 1.35; color: #3a3832; }
+    .pgrid td.pg-cell { height: 46px; padding: 2px; }
+    .pg-ev { display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; height: 100%; min-height: 40px; padding: 4px 6px;
+             border: none; border-left: 3px solid #2f5d50; background: #e3ebe6; color: #1f2622; font: inherit; font-size: .8rem; line-height: 1.3;
+             text-align: left; cursor: pointer; border-radius: 0; }
+    .pg-ev + .pg-ev { margin-top: 2px; }
+    .pg-ev b { font-weight: 700; overflow-wrap: anywhere; }
+    .pg-ev span { color: #4f4b43; font-size: .74rem; overflow-wrap: anywhere; }
+    .pg-ev:hover { filter: brightness(.96); }
+    .pg-ev.pending { background: #efebe0; border-left-color: #9c968a; }
+    .pg-ev.unassignable { background: #f3f1ec; border-left-color: #c0392b; }
+    .pg-ev.conflict { background: #f7e6e4; border-left-color: #b3261e; }
+    .pg-ev.changed { outline: 2px dashed #c0702a; outline-offset: -2px; }
+    .pg-empty { margin-top: 10px; color: var(--muted); font-size: .88rem; }
+    .cal-wrap { position: relative; }
+    .cal-wrap.cal-loading::after { content: ""; position: absolute; inset: 0; background: rgba(251, 250, 245, .6); }
+    .cal-wrap .cal-spinner { display: none; position: absolute; top: 80px; left: 50%; transform: translateX(-50%); z-index: 5; }
+    .cal-wrap.cal-loading .cal-spinner { display: flex; }
+
     /* 列印課表：平常隱藏，列印時只印這一塊 */
     #printArea { display: none; }
     @media print {
@@ -413,11 +442,22 @@
       body.printing-timetable #printArea { display: block; color: #000; }
       #printArea h1 { font-size: 16pt; margin: 0 0 2mm; }
       #printArea p { font-size: 9pt; margin: 0 0 3mm; }
-      #printArea table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-      #printArea th, #printArea td { border: 1px solid #555; padding: 1.2mm; font-size: 8.5pt; line-height: 1.3; text-align: center; vertical-align: middle; background: #fff; color: #000; white-space: normal; overflow-wrap: anywhere; }
-      #printArea th:first-child { width: 24mm; }
+      #printArea h1 { text-align: center; font-family: "Noto Serif TC", "PMingLiU", serif; letter-spacing: .3em; }
+      #printArea p { text-align: center; }
+      #printArea .pgrid { min-width: 0; width: 100%; border-collapse: collapse; table-layout: fixed; }
+      #printArea .pgrid th, #printArea .pgrid td { border: 1px solid #000; padding: .8mm; font-size: 8.5pt; line-height: 1.25; color: #000; background: #fff; }
+      #printArea .pgrid thead th { font-size: 10pt; background: #fff; color: #000; }
+      #printArea .pgrid thead th small { color: #333; font-size: 7pt; }
+      #printArea .pgrid col.c-code { width: 9mm; } #printArea .pgrid col.c-time { width: 13mm; }
+      #printArea .pgrid td.pg-cell { height: 9.2mm; }
+      #printArea .pgrid .pg-time { font-size: 7.5pt; color: #000; }
+      #printArea .pg-ev { display: flex; flex-direction: column; align-items: center; justify-content: center; height: auto; min-height: 0;
+                          padding: 0; border: none; background: none; text-align: center; font-size: 8.5pt; }
+      #printArea .pg-ev b, #printArea .pg-ev span { display: block; }
+      #printArea .pg-ev span { color: #000; font-size: 7.5pt; }
+      #printArea .pg-ev.changed { outline: none; }
+      #printArea .pg-ev + .pg-ev { border-top: 1px dashed #777; margin-top: .6mm; padding-top: .6mm; }
       #printArea tr { break-inside: avoid; }
-      #printArea .p-course + .p-course { border-top: 1px dashed #888; margin-top: 1mm; padding-top: 1mm; }
     }
   </style>
 </head>
@@ -532,7 +572,7 @@
         <div class="hint" style="margin: -4px 0 10px;">只顯示你已選的課程，點選課程可查看詳細資訊或退選。</div>
         <div id="myAlerts"></div>
         <div id="myCalError" class="error-msg"></div>
-        <div id="myCalendar"></div>
+        <div id="myGrid" class="pgrid-wrap"></div>
       </section>
     </div>
 
@@ -575,10 +615,16 @@
             <button type="button" class="btn btn-ghost btn-sm" id="calNext">下一週 ›</button>
             <strong id="calTitle" class="cal-title"></strong>
           </div>
+          {% if user.role == 'admin' %}
           <div class="filter-row">
             <select id="calRoom"><option value="">全部教室</option></select>
             <select id="calTeacher"><option value="">全部老師</option></select>
           </div>
+          {% else %}
+          <div class="cal-nav">
+            <button type="button" class="btn btn-ghost btn-sm" id="calPrint" title="列印目前顯示的這一週，也可以存成 PDF">列印／存成 PDF</button>
+          </div>
+          {% endif %}
         </div>
         <div class="cal-legend">
           <span><i class="lg lg-assigned"></i>已排定（顯示排定教室）</span>
@@ -590,7 +636,12 @@
         <div class="hint" style="margin: -4px 0 10px;">管理員可以直接拖曳課程改日期與節次，或拖曳課程下緣調整節數，放開後會自動對齊節次並立即存檔。</div>
         {% endif %}
         <div id="calError" class="error-msg"></div>
-        <div id="calendar"></div>
+        {% if user.role == 'admin' %}
+        <div class="cal-wrap" id="calWrap"><div class="loading-block cal-spinner"><span class="spinner"></span>載入中…</div><div id="calendar"></div></div>
+        {% else %}
+        <div class="hint" style="margin: -4px 0 10px;">只顯示你授課的課程，點選課程可查看詳細資訊。</div>
+        <div id="teacherGrid" class="pgrid-wrap"></div>
+        {% endif %}
       </section>
     </div>
     {% endif %}
@@ -914,7 +965,9 @@
     function showTab(name) {
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
       document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `panel-${name}`));
-      if (name === "calendar") {
+      if (name === "calendar" && !IS_ADMIN) {
+        loadTeacherGrid();
+      } else if (name === "calendar") {
         // 日曆要在容器可見後才建立，尺寸才會正確；切回來時重新載入以反映其他分頁的修改
         if (!calendar) initCalendar();
         else { calendar.updateSize(); calendar.refetchEvents(); }
@@ -925,8 +978,7 @@
       } else if (name === "enroll" && IS_STUDENT) {
         loadEnrollCourses();
       } else if (name === "mycal" && IS_STUDENT) {
-        if (!myCalendar) initMyCalendar();
-        else { myCalendar.updateSize(); myCalendar.refetchEvents(); }
+        loadMyGrid();
         loadMyAlerts();
       }
     }
@@ -967,6 +1019,7 @@
 
     // ---------------- 課程清單 ----------------
     async function loadCourses() {
+      if (!COURSES || !COURSES.length) $("courseTableBody").innerHTML = loadingRow(IS_ADMIN ? 7 : 6);
       const params = new URLSearchParams();
       if (!IS_ADMIN) params.set("mine", "true");
       const teacherSel = $("listTeacher");
@@ -1302,6 +1355,70 @@
 
     // ---------------- 週課表 ----------------
     let calendar = null;
+    // ---------------- 節次 × 星期 課表 ----------------
+    const LOADING_HTML = `<div class="loading-block"><span class="spinner"></span>載入中…</div>`;
+    const loadingRow = cols => `<tr><td colspan="${cols}">${LOADING_HTML}</td></tr>`;
+    function mondayOf(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x; }
+    function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+    function weekTitle(mon) {
+      const sun = addDays(mon, 6);
+      return `${mon.getFullYear()}/${mon.getMonth() + 1}/${mon.getDate()} – ${sun.getMonth() + 1}/${sun.getDate()}`;
+    }
+    const evDate = ev => ev.date || String(ev.start).slice(0, 10);
+    const evStart = ev => hm(String(ev.start).slice(11)) || hm(ev.course.start_time);
+    const evEnd = ev => hm(String(ev.end).slice(11)) || hm(ev.course.end_time);
+
+    // 一週的課程 → 表格；同一天連續節次、同樣的課會合併成一格
+    function periodGridHtml(events, monday, { clickable = true, roomOf, kindOf } = {}) {
+      const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+      const today = localDateStr(new Date());
+      const cells = days.map(d => {
+        const date = localDateStr(d);
+        const mine = events.map((ev, idx) => ({ ev, idx })).filter(x => evDate(x.ev) === date);
+        return PERIODS.map(p => mine.filter(x => evStart(x.ev) < p.end && p.start < evEnd(x.ev)));
+      });
+      const key = list => list.map(x => x.idx).join(",");
+      const span = days.map((_, j) => {
+        const out = [];
+        for (let i = 0; i < PERIODS.length;) {
+          const k = key(cells[j][i]);
+          let r = i + 1;
+          if (k) while (r < PERIODS.length && key(cells[j][r]) === k) r++;
+          out[i] = r - i;
+          for (let t = i + 1; t < r; t++) out[t] = 0;
+          i = r;
+        }
+        return out;
+      });
+      const block = ({ ev, idx }) => {
+        const c = ev.course;
+        const cls = [kindOf ? kindOf(ev) : "", c.changed ? "changed" : ""].join(" ");
+        const sub = [roomOf ? roomOf(ev) : "", c.teacher_name].filter(Boolean).join("・");
+        const tag = clickable ? "button" : "div";
+        return `<${tag} ${clickable ? 'type="button"' : ""} class="pg-ev ${cls}" data-ev="${idx}" title="${escapeHtml(c.course_name)}">
+                  <b>${escapeHtml(c.course_name)}</b><span>${escapeHtml(sub)}</span></${tag}>`;
+      };
+      const head = days.map(d => `<th class="${localDateStr(d) === today ? "today" : ""}">星期${WEEKDAYS[d.getDay()]}<small>${d.getMonth() + 1}/${d.getDate()}</small></th>`).join("");
+      const body = PERIODS.map((p, i) => `<tr><th class="pg-code">${p.code}</th><td class="pg-time">${p.start}<br>${p.end}</td>${
+        days.map((_, j) => span[j][i] === 0 ? "" :
+          `<td class="pg-cell" ${span[j][i] > 1 ? `rowspan="${span[j][i]}"` : ""}>${cells[j][i].map(block).join("")}</td>`).join("")}</tr>`).join("");
+      return `<table class="pgrid"><colgroup><col class="c-code"><col class="c-time">${"<col>".repeat(7)}</colgroup>
+        <thead><tr><th>節</th><th>時間</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    }
+
+    function printPeriodGrid(title, subtitle, events, monday, opts) {
+      let area = $("printArea");
+      if (!area) {
+        area = document.createElement("div");
+        area.id = "printArea";
+        document.body.appendChild(area);
+      }
+      area.innerHTML = `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(subtitle)}</p>${periodGridHtml(events, monday, { ...opts, clickable: false })}`;
+      document.body.classList.add("printing-timetable");
+      window.addEventListener("afterprint", () => document.body.classList.remove("printing-timetable"), { once: true });
+      window.print();
+    }
+
     const EVENT_COLORS = {
       assigned:     { bg: "#2f5d50", border: "#284f44", text: "#ffffff" },
       pending:      { bg: "#cfc7b4", border: "#9c968a", text: "#3a3832" },
@@ -1458,12 +1575,54 @@
         eventDrop: onEventMoved,
         eventResize: onEventMoved,
         eventClick: info => showEventDetail(info.event),
-        datesSet: updateCalTitle
+        datesSet: updateCalTitle,
+        loading: busy => $("calWrap").classList.toggle("cal-loading", busy)
       });
       calendar.render();
     }
 
+    // ---------------- 教師：自己的週課表（節次 × 星期） ----------------
+    let teacherWeek = mondayOf(new Date());
+    let TEACHER_EVENTS = [];
+    const teacherKind = ev => ev.conflict ? "conflict" : (ev.course.status === "assigned" ? "" : ev.course.status);
+    const teacherRoom = ev => ev.course.status === "assigned" ? ev.course.assigned_room_code : "待排定";
+
+    async function loadTeacherGrid() {
+      const box = $("teacherGrid");
+      if (!box) return;
+      $("calTitle").textContent = weekTitle(teacherWeek);
+      $("calError").textContent = "";
+      box.innerHTML = LOADING_HTML;
+      const params = new URLSearchParams({ start: localDateStr(teacherWeek), end: localDateStr(addDays(teacherWeek, 7)), teacher_id: String(ME.id) });
+      try {
+        TEACHER_EVENTS = await api(`/api/schedule/events?${params}`);
+      } catch (err) {
+        box.innerHTML = "";
+        $("calError").textContent = err.message;
+        return;
+      }
+      box.innerHTML = periodGridHtml(TEACHER_EVENTS, teacherWeek, { roomOf: teacherRoom, kindOf: teacherKind }) +
+        (TEACHER_EVENTS.length ? "" : `<div class="pg-empty">這一週沒有你授課的課程</div>`);
+    }
+
     function setupCalendarControls() {
+      if (!IS_ADMIN) {
+        const go = d => { teacherWeek = d; loadTeacherGrid(); };
+        $("calPrev").addEventListener("click", () => go(addDays(teacherWeek, -7)));
+        $("calNext").addEventListener("click", () => go(addDays(teacherWeek, 7)));
+        $("calToday").addEventListener("click", () => go(mondayOf(new Date())));
+        $("calPrint").addEventListener("click", () => {
+          if (!TEACHER_EVENTS.length) return UI.toast("這一週沒有課程，請切換到有課的那一週再列印", "warn");
+          printPeriodGrid("授課課表", `${ME.name}　${weekTitle(teacherWeek)}`, TEACHER_EVENTS, teacherWeek, { roomOf: teacherRoom });
+        });
+        $("teacherGrid").addEventListener("click", e => {
+          const b = e.target.closest("[data-ev]");
+          const ev = b && TEACHER_EVENTS[Number(b.dataset.ev)];
+          if (ev) showEventDetail({ extendedProps: ev, start: new Date(ev.start) });
+        });
+        $("evClose").addEventListener("click", () => $("eventDialog").close());
+        return;
+      }
       const roomOpts = ROOMS.map(r => `<option value="${Number(r.id)}">${escapeHtml(roomLabel(r))}</option>`).join("");
       const teacherOpts = TEACHERS.map(t => `<option value="${Number(t.id)}">${escapeHtml(t.name)}</option>`).join("");
       $("calRoom").innerHTML = `<option value="">全部教室</option>` + roomOpts;
@@ -1481,6 +1640,7 @@
 
     async function loadConflicts() {
       if (!IS_ADMIN) return;
+      if (!$("conflictSummary").innerHTML.trim()) $("conflictSummary").innerHTML = LOADING_HTML;
       let data;
       try {
         data = await api("/api/schedule/conflicts");
@@ -1573,6 +1733,7 @@
     // keepMessage：加選／退選後重新載入時，保留剛剛的成功或錯誤訊息
     async function loadEnrollCourses(keepMessage = false) {
       if (keepMessage !== true) $("enrollError").textContent = "";
+      if (!ENROLL_COURSES || !ENROLL_COURSES.length) $("enrollTableBody").innerHTML = loadingRow(6);
       try {
         ENROLL_COURSES = await api("/api/schedule/enroll/courses");
       } catch (err) {
@@ -1764,7 +1925,6 @@
     }
 
     // ---------------- 學生：我的課表 ----------------
-    let myCalendar = null;
     let myEvCourse = null;
 
     function myRoomText(c) {
@@ -1898,8 +2058,30 @@
     }
 
     function refreshMyCalendar() {
-      if (myCalendar) myCalendar.refetchEvents();
+      loadMyGrid();
       loadMyAlerts();
+    }
+
+    let myWeek = mondayOf(new Date());
+    let MY_EVENTS = [];
+    const myKind = ev => ev.conflict ? "conflict" : (ev.course.status === "assigned" ? "" : "pending");
+    const myRoom = ev => ev.course.status === "assigned" ? ev.course.assigned_room_code : "教室待排定";
+
+    async function loadMyGrid() {
+      const box = $("myGrid");
+      $("myCalTitle").textContent = weekTitle(myWeek);
+      $("myCalError").textContent = "";
+      box.innerHTML = LOADING_HTML;
+      const params = new URLSearchParams({ start: localDateStr(myWeek), end: localDateStr(addDays(myWeek, 7)) });
+      try {
+        MY_EVENTS = await api(`/api/schedule/my-events?${params}`);
+      } catch (err) {
+        box.innerHTML = "";
+        $("myCalError").textContent = err.message;
+        return;
+      }
+      box.innerHTML = periodGridHtml(MY_EVENTS, myWeek, { roomOf: myRoom, kindOf: myKind }) +
+        (MY_EVENTS.length ? "" : `<div class="pg-empty">這一週沒有已選的課程</div>`);
     }
 
     async function onMyAlertClick(e) {
@@ -1923,72 +2105,11 @@
       refreshMyCalendar();
     }
 
-    function initMyCalendar() {
-      if (typeof FullCalendar === "undefined") {
-        $("myCalError").textContent = "無法載入日曆元件（FullCalendar），請確認網路連線後重新整理頁面。";
-        return;
-      }
-      // 與週課表相同的設定，但不能拖曳
-      myCalendar = new FullCalendar.Calendar($("myCalendar"), {
-        ...PERIOD_CAL_OPTIONS,
-        eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
-        dayHeaderContent: arg => `${arg.date.getMonth() + 1}/${arg.date.getDate()}（${WEEKDAYS[arg.date.getDay()]}）`,
-        events: fetchMyEvents,
-        eventContent: renderMyEventContent,
-        editable: false,
-        eventClick: info => showMyEventDetail(info.event),
-        datesSet: info => {
-          const s = info.start;
-          const e = new Date(info.end.getTime() - 86400000);
-          $("myCalTitle").textContent = `${s.getFullYear()}/${s.getMonth() + 1}/${s.getDate()} – ${e.getMonth() + 1}/${e.getDate()}`;
-        }
-      });
-      myCalendar.render();
-    }
-
     // ---------------- 我的課表：匯出 ----------------
     // 列印目前顯示的這一週：排成「節次 × 星期」的表格
     async function printMyTimetable() {
-      if (!myCalendar) return;
-      const view = myCalendar.view;
-      const params = new URLSearchParams({ start: localDateStr(view.activeStart), end: localDateStr(view.activeEnd) });
-      let events;
-      try {
-        events = await api(`/api/schedule/my-events?${params}`);
-      } catch (err) {
-        UI.toast(err.message, "err");
-        return;
-      }
-      if (!events.length) return UI.toast("這一週沒有課程，請切換到有課的那一週再列印", "warn");
-
-      const hasCourse = (ev, p) => hm(ev.course.start_time) < p.end && p.start < hm(ev.course.end_time);
-      // 固定印 a～i 節與週一到週五；其他節次、週末有課才印
-      const periods = PERIODS.filter(p => "abcdzefghi".includes(p.code) || events.some(ev => hasCourse(ev, p)));
-      const days = [];
-      for (let d = new Date(view.activeStart); d < view.activeEnd; d.setDate(d.getDate() + 1)) {
-        const date = localDateStr(d);
-        if (![0, 6].includes(d.getDay()) || events.some(ev => ev.date === date)) days.push({ date, d: new Date(d) });
-      }
-      const cell = (day, p) => events.filter(ev => ev.date === day.date && hasCourse(ev, p)).map(ev => `
-        <div class="p-course"><strong>${escapeHtml(ev.course.course_name)}</strong><br>
-          ${escapeHtml(ev.course.status === "assigned" ? ev.course.assigned_room_code : "教室待排定")}・${escapeHtml(ev.course.teacher_name)}</div>`).join("");
-
-      let area = $("printArea");
-      if (!area) {
-        area = document.createElement("div");
-        area.id = "printArea";
-        document.body.appendChild(area);
-      }
-      area.innerHTML = `
-        <h1>我的課表</h1>
-        <p>${escapeHtml(ME.name)}　${escapeHtml($("myCalTitle").textContent)}</p>
-        <table>
-          <thead><tr><th>節次</th>${days.map(x => `<th>${x.d.getMonth() + 1}/${x.d.getDate()}（${WEEKDAYS[x.d.getDay()]}）</th>`).join("")}</tr></thead>
-          <tbody>${periods.map(p => `<tr><th>${p.code}<br>${p.start}–${p.end}</th>${days.map(x => `<td>${cell(x, p)}</td>`).join("")}</tr>`).join("")}</tbody>
-        </table>`;
-      document.body.classList.add("printing-timetable");
-      window.addEventListener("afterprint", () => document.body.classList.remove("printing-timetable"), { once: true });
-      window.print();
+      if (!MY_EVENTS.length) return UI.toast("這一週沒有課程，請切換到有課的那一週再列印", "warn");
+      printPeriodGrid("我的課表", `${ME.name}　${weekTitle(myWeek)}`, MY_EVENTS, myWeek, { roomOf: myRoom });
     }
 
     async function downloadMyIcs() {
@@ -2019,9 +2140,14 @@
     function setupMyCalendar() {
       $("myCalPrint").addEventListener("click", printMyTimetable);
       $("myCalIcs").addEventListener("click", downloadMyIcs);
-      $("myCalPrev").addEventListener("click", () => myCalendar && myCalendar.prev());
-      $("myCalNext").addEventListener("click", () => myCalendar && myCalendar.next());
-      $("myCalToday").addEventListener("click", () => myCalendar && myCalendar.today());
+      $("myCalPrev").addEventListener("click", () => { myWeek = addDays(myWeek, -7); loadMyGrid(); });
+      $("myCalNext").addEventListener("click", () => { myWeek = addDays(myWeek, 7); loadMyGrid(); });
+      $("myCalToday").addEventListener("click", () => { myWeek = mondayOf(new Date()); loadMyGrid(); });
+      $("myGrid").addEventListener("click", e => {
+        const b = e.target.closest("[data-ev]");
+        const ev = b && MY_EVENTS[Number(b.dataset.ev)];
+        if (ev) showMyEventDetail({ extendedProps: ev, start: new Date(ev.start) });
+      });
       $("myEvClose").addEventListener("click", () => $("myEventDialog").close());
       $("myEvDrop").addEventListener("click", dropFromMyCalendar);
       $("myEvAck").addEventListener("click", ackFromMyCalendar);
@@ -2032,6 +2158,7 @@
     async function afterChange() {
       await loadCourses();
       if (IS_ADMIN) await loadConflicts();
+      else if (document.querySelector("#panel-calendar.active")) loadTeacherGrid();
     }
 
     // ---------------- 初始化 ----------------
