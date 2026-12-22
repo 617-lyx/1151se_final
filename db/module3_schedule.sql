@@ -42,7 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_courses_room_date ON courses (assigned_room_id, c
 CREATE INDEX IF NOT EXISTS idx_courses_teacher   ON courses (teacher_id);
 
 -- 學生選課（一筆 = 一位學生選了一門課）
---   只有已排定教室（status = 'assigned'）的課程可以加選；人數上限 = 排定教室的 rooms.capacity（NULL = 不限）
+--   只有已排定教室（status = 'assigned'）的課程可以加選；人數上限 = course_limits 與排定教室 rooms.capacity 取較小者（都沒有 = 不限）
 --   snap_* 為加選當下的課程時間與教室快照：課程之後被改時間／換教室時，與目前值比對即可標示「此課程已異動」
 --   （學生按「我知道了」會把快照更新為目前的值）；課程異動時不會自動退選
 CREATE TABLE IF NOT EXISTS course_enrollments (
@@ -64,4 +64,10 @@ CREATE INDEX IF NOT EXISTS idx_enroll_student ON course_enrollments (student_id)
 CREATE TABLE IF NOT EXISTS course_departments (
     course_id  INT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
     department VARCHAR(60) NOT NULL
+);
+
+-- 選課人數上限：老師自訂；實際上限 = 此上限與排定教室容量取較小者。沒有資料 = 以教室容量為準
+CREATE TABLE IF NOT EXISTS course_limits (
+    course_id    INT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
+    max_students INT NOT NULL CHECK (max_students >= 1)
 );

@@ -15,23 +15,24 @@
 - course_preferences：教室志願（course_id, rank, room_id）
 - course_enrollments：學生選課（course_id, student_id, 加選當下的時間／教室快照）
 - course_departments：開課系所（course_id, department），系所清單見 DEPARTMENTS
+- course_limits：老師設定的選課人數上限（course_id, max_students），沒有資料 = 以教室容量為準
 - 只讀取共用的 users / rooms / bookings，不更動其欄位
 
-學生（role == 'user'）可加選／退選已排定教室的課程，並查看自己的週課表；
-加選時後端檢查重複、時間衝突（含每週重複）與教室容量
+學生（role == 'user'）可加選／退選已排定教室的課程，並查看、列印自己的週課表，或匯出行事曆檔（.ics）；
+加選時後端檢查重複、時間衝突（含每週重複）與人數上限（老師設定的上限與教室容量取較小者）
 
 教室是否可用 = 該時段沒有「已排定的其他課程」，也沒有模組二「已核准／借出中」的借用
 """
 import os
 from pathlib import Path
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import List, Optional
 
 import psycopg2
 import psycopg2.errors
 from psycopg2.extras import RealDictCursor
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
@@ -58,6 +59,7 @@ PERIOD_INDEX = {code: i for i, (code, _, _) in enumerate(PERIODS)}
 DAY_START = PERIODS[0][1]      # 06:10，可排課時間範圍（與週日曆顯示範圍一致）
 DAY_END = PERIODS[-1][2]       # 22:20
 MAX_REPEAT_DAYS = 366          # 每週重複課程最長期間
+MAX_SEAT_LIMIT = 999           # 老師可設定的選課人數上限最大值
 ASSIGN_LOCK_KEY = 30001        # 排定教室時使用的 advisory lock，避免同時排定造成重複佔用
 ENROLL_LOCK_KEY = 30002        # 加選時以 (ENROLL_LOCK_KEY, student_id) 上鎖，同一位學生的加選依序處理
 
@@ -157,6 +159,11 @@ CREATE INDEX IF NOT EXISTS idx_enroll_student ON course_enrollments (student_id)
 CREATE TABLE IF NOT EXISTS course_departments (
     course_id  INT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
     department VARCHAR(60) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS course_limits (
+    course_id    INT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
+    max_students INT NOT NULL CHECK (max_students >= 1)
 );
 """
 
@@ -491,6 +498,11 @@ class CourseIn(BaseModel):
     teacher_id: Optional[int] = None        # 只有管理員可指定；教師傳入會被忽略
     department: Optional[str] = None        # 開課系所（DEPARTMENTS 之一）
     periods: Optional[List[str]] = None     # 勾選的節次（例如 ["a", "b", "e"]）；有給時以節次為準
+    max_students: Optional[int] = None      # 選課人數上限；None = 以教室容量為準（修改時沒送這個欄位 = 不變）
+
+
+class LimitIn(BaseModel):
+    max_students: Optional[int] = None      # None = 取消自訂上限，以教室容量為準
 
 
 class MoveIn(BaseModel):
@@ -573,8 +585,14 @@ def clean_course(cur, data: CourseIn, user, existing=None) -> dict:
     if department not in DEPARTMENT_COLLEGE:
         raise HTTPException(400, "開課系所不在系所清單中")
 
+    if "max_students" in data.model_fields_set or not existing:
+        max_students = clean_limit(data.max_students)
+    else:
+        max_students = existing["max_students"]
+
     note = (data.note or "").strip() or None
     return {
+        "max_students": max_students,
         "blocks": blocks,           # 不連續的節次 → 多段，第一段存在這門課，其餘另外新增課程
         "department": department,
         "teacher_id": teacher_id,
@@ -606,6 +624,34 @@ def save_department(cur, course_id: int, department: str):
     )
 
 
+def clean_limit(value: Optional[int]) -> Optional[int]:
+    if value is not None and not 1 <= value <= MAX_SEAT_LIMIT:
+        raise HTTPException(400, f"選課人數上限需介於 1～{MAX_SEAT_LIMIT}，留空則以教室容量為準")
+    return value
+
+
+def save_limit(cur, course_id: int, max_students: Optional[int]):
+    """儲存選課人數上限；已選人數比新上限多時擋下（不會自動退選學生）。"""
+    # 先鎖住這門課，和加選（enroll）依序處理，避免檢查完人數後又有人選進來
+    cur.execute("SELECT id FROM courses WHERE id = %s FOR UPDATE", (course_id,))
+    cur.execute("SELECT max_students FROM course_limits WHERE course_id = %s", (course_id,))
+    old = cur.fetchone()
+    if (old["max_students"] if old else None) == max_students:
+        return
+    if max_students is None:
+        cur.execute("DELETE FROM course_limits WHERE course_id = %s", (course_id,))
+        return
+    cur.execute("SELECT COUNT(*) AS n FROM course_enrollments WHERE course_id = %s", (course_id,))
+    count = cur.fetchone()["n"]
+    if max_students < count:
+        raise HTTPException(409, f"目前已有 {count} 人選課，上限不能低於 {count} 人")
+    cur.execute(
+        """INSERT INTO course_limits (course_id, max_students) VALUES (%s, %s)
+           ON CONFLICT (course_id) DO UPDATE SET max_students = EXCLUDED.max_students""",
+        (course_id, max_students),
+    )
+
+
 def with_college(row: dict) -> dict:
     """依 department 補上 college（未設定系所時兩者皆為 None）。"""
     row["college"] = DEPARTMENT_COLLEGE.get(row.get("department"))
@@ -621,6 +667,7 @@ SELECT c.*, u.name AS teacher_name,
        ar.capacity AS assigned_room_capacity,
        (SELECT COUNT(*) FROM course_enrollments ce WHERE ce.course_id = c.id)::int AS enrolled_count,
        (SELECT cd.department FROM course_departments cd WHERE cd.course_id = c.id) AS department,
+       cl.max_students, LEAST(cl.max_students, ar.capacity) AS seat_limit,
        COALESCE((
            SELECT json_agg(json_build_object('rank', p.rank, 'room_id', p.room_id,
                                              'room_code', r.room_code, 'room_name', r.name)
@@ -632,6 +679,7 @@ SELECT c.*, u.name AS teacher_name,
 FROM courses c
 JOIN users u ON u.id = c.teacher_id
 LEFT JOIN rooms ar ON ar.id = c.assigned_room_id
+LEFT JOIN course_limits cl ON cl.course_id = c.id
 """
 
 
@@ -808,6 +856,7 @@ def insert_course(cur, d: dict, start_t: time, end_t: time) -> int:
     course_id = cur.fetchone()["id"]
     save_preferences(cur, course_id, d["preferences"])
     save_department(cur, course_id, d["department"])
+    save_limit(cur, course_id, d["max_students"])
     return course_id
 
 
@@ -868,12 +917,25 @@ def update_course(course_id: int, data: CourseIn, request: Request):
             )
         save_preferences(cur, course_id, d["preferences"])
         save_department(cur, course_id, d["department"])
+        save_limit(cur, course_id, d["max_students"])
         # 不連續的節次：第一段留在這門課，其餘段另外新增同名課程
         ids = [course_id] + [insert_course(cur, d, s, e) for s, e, _ in d["blocks"][1:]]
         result = present(user, fetch_course(cur, course_id))
         result.update(split_info(d, ids))
         result["reset"] = reset and old["status"] != "pending"
         return result
+
+
+@router.put("/api/schedule/courses/{course_id}/limit")
+def set_course_limit(course_id: int, data: LimitIn, request: Request):
+    """單獨修改選課人數上限：不影響時間、志願與排定結果。"""
+    user = require_editor(request)
+    limit = clean_limit(data.max_students)
+    with get_conn() as conn, conn.cursor() as cur:
+        if not can_edit(user, fetch_course(cur, course_id)):
+            raise HTTPException(403, "只能修改自己的課程")
+        save_limit(cur, course_id, limit)
+        return present(user, fetch_course(cur, course_id))
 
 
 @router.delete("/api/schedule/courses/{course_id}")
@@ -1098,7 +1160,7 @@ def assign_room(course_id: int, data: AssignIn, request: Request):
 # 學生選課
 #
 # - 只有已排定教室（status = 'assigned'）且尚未結束的課程可以加選
-# - 人數上限 = 排定教室的 rooms.capacity（NULL = 不限）
+# - 人數上限 = 老師設定的上限（course_limits）與排定教室容量（rooms.capacity）取較小者；都沒有 = 不限
 # - 課程之後被改時間、換教室或改回待排定時不會自動退選，
 #   而是比對加選當下的快照（snap_*）標示「此課程已異動」「教室待排定」「時間衝突」
 # ---------------------------------------------------------------------------
@@ -1112,6 +1174,7 @@ SELECT c.id, c.teacher_id, c.course_name, c.course_date, c.start_time, c.end_tim
        c.repeat_weekly, c.repeat_until, c.status, c.assigned_room_id,
        u.name AS teacher_name, cd.department,
        ar.room_code AS assigned_room_code, ar.name AS assigned_room_name, ar.capacity AS room_capacity,
+       LEAST(cl.max_students, ar.capacity) AS seat_limit,
        (SELECT COUNT(*) FROM course_enrollments x WHERE x.course_id = c.id)::int AS enrolled_count,
        e.id AS enrollment_id, e.created_at AS enrolled_at,
        e.snap_course_date, e.snap_repeat_until, e.snap_start_time, e.snap_end_time, e.snap_room_id,
@@ -1120,6 +1183,7 @@ FROM courses c
 JOIN users u ON u.id = c.teacher_id
 LEFT JOIN rooms ar ON ar.id = c.assigned_room_id
 LEFT JOIN course_departments cd ON cd.course_id = c.id
+LEFT JOIN course_limits cl ON cl.course_id = c.id
 LEFT JOIN course_enrollments e ON e.course_id = c.id AND e.student_id = %(sid)s
 LEFT JOIN rooms sr ON sr.id = e.snap_room_id
 """
@@ -1127,7 +1191,7 @@ LEFT JOIN rooms sr ON sr.id = e.snap_room_id
 STUDENT_COURSE_KEYS = (
     "id", "teacher_id", "course_name", "course_date", "start_time", "end_time",
     "repeat_weekly", "repeat_until", "status", "assigned_room_id", "teacher_name",
-    "assigned_room_code", "assigned_room_name", "room_capacity", "enrolled_count", "department",
+    "assigned_room_code", "assigned_room_name", "room_capacity", "seat_limit", "enrolled_count", "department",
 )
 
 
@@ -1164,7 +1228,7 @@ def conflict_message(course, other, start: date, end: date) -> str:
 def student_course(row, my_courses: list, today: date) -> dict:
     """整理成學生看到的課程資料，並加上選課狀態與異動標示。my_courses = 自己已選的所有課程。"""
     r = with_college({k: row[k] for k in STUDENT_COURSE_KEYS})
-    cap, count = row["room_capacity"], row["enrolled_count"]
+    cap, count = row["seat_limit"], row["enrolled_count"]
     enrolled = row["enrollment_id"] is not None
     r["is_enrolled"] = enrolled
     r["enrolled_at"] = row["enrolled_at"]
@@ -1304,7 +1368,11 @@ def enroll(data: EnrollIn, request: Request):
 
         cur.execute("SELECT COUNT(*) AS n FROM course_enrollments WHERE course_id = %s", (course["id"],))
         count = cur.fetchone()["n"]
-        cap = course["room_capacity"]
+        # 取得課程鎖之後才讀上限，才會拿到老師剛改好的值
+        cur.execute("SELECT max_students FROM course_limits WHERE course_id = %s", (course["id"],))
+        limit = cur.fetchone()
+        caps = [x for x in (limit["max_students"] if limit else None, course["room_capacity"]) if x is not None]
+        cap = min(caps) if caps else None
         if cap is not None and count >= cap:
             raise HTTPException(409, f"「{course['course_name']}」已額滿（{count} / {cap} 人）")
 
@@ -1319,7 +1387,7 @@ def enroll(data: EnrollIn, request: Request):
         except psycopg2.errors.UniqueViolation:
             raise HTTPException(409, f"你已經選過「{course['course_name']}」")
         return {"enrolled": course["id"], "course_name": course["course_name"],
-                "enrolled_count": count + 1, "room_capacity": cap}
+                "enrolled_count": count + 1, "seat_limit": cap}
 
 
 @router.delete("/api/schedule/enrollments/{course_id}")
@@ -1386,28 +1454,78 @@ def my_calendar_events(request: Request, start: date, end: date):
     return events
 
 
-@router.get("/api/schedule/courses/{course_id}/enrollments")
-def course_roster(course_id: int, request: Request):
-    """選課學生名單：只有該課程的授課老師與管理員可以查看。"""
-    user = require_login(request)
+# ---------------------------------------------------------------------------
+# 我的課表匯出：行事曆檔（.ics，可匯入 Google 日曆、Apple 行事曆、Outlook）
+# ---------------------------------------------------------------------------
+ICS_HEADER = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//NCNU 1151se//Schedule//ZH-TW", "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH", "X-WR-CALNAME:我的課表", "X-WR-TIMEZONE:Asia/Taipei",
+    "BEGIN:VTIMEZONE", "TZID:Asia/Taipei", "BEGIN:STANDARD", "DTSTART:19700101T000000",
+    "TZOFFSETFROM:+0800", "TZOFFSETTO:+0800", "TZNAME:CST", "END:STANDARD", "END:VTIMEZONE",
+]
+
+
+def ics_escape(text) -> str:
+    """行事曆檔的特殊字元跳脫；換行一律變成 \\n，使用者輸入的內容不會多出新的欄位。"""
+    s = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def ics_fold(line: str) -> str:
+    """行事曆檔規定每行最多 75 bytes，超過要折行（下一行以空白開頭），且不能切斷中文字。"""
+    parts, cur, size, limit = [], "", 0, 75
+    for ch in line:
+        n = len(ch.encode("utf-8"))
+        if size + n > limit:
+            parts.append(cur)
+            cur, size, limit = "", 0, 74      # 續行開頭的空白也算 1 byte
+        cur += ch
+        size += n
+    parts.append(cur)
+    return "\r\n ".join(parts)
+
+
+def build_ics(courses: list, now: datetime) -> str:
+    """每門課一個事件；每週重複的課程用 RRULE 表示。"""
+    lines = list(ICS_HEADER)
+    stamp = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for c in courses:
+        day = c["course_date"].strftime("%Y%m%d")
+        assigned = c["status"] == "assigned"
+        room = " ".join(x for x in (c["assigned_room_code"], c["assigned_room_name"]) if x) if assigned else "教室待排定"
+        desc = f"授課老師：{c['teacher_name']}\n節次：{time_text(c['start_time'], c['end_time'])}"
+        if c.get("department"):
+            desc += f"\n開課系所：{c['department']}"
+        lines += [
+            "BEGIN:VEVENT",
+            f"UID:course-{c['id']}@1151se-final",
+            f"DTSTAMP:{stamp}",
+            f"DTSTART;TZID=Asia/Taipei:{day}T{c['start_time'].strftime('%H%M%S')}",
+            f"DTEND;TZID=Asia/Taipei:{day}T{c['end_time'].strftime('%H%M%S')}",
+        ]
+        if c["repeat_until"]:
+            weeks = (c["repeat_until"] - c["course_date"]).days // 7 + 1
+            lines.append(f"RRULE:FREQ=WEEKLY;COUNT={weeks}")
+        lines += [
+            f"SUMMARY:{ics_escape(c['course_name'])}",
+            f"LOCATION:{ics_escape(room)}",
+            f"DESCRIPTION:{ics_escape(desc)}",
+            "END:VEVENT",
+        ]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(ics_fold(x) for x in lines) + "\r\n"
+
+
+@router.get("/api/schedule/my-calendar.ics")
+def export_my_calendar(request: Request):
+    """學生下載自己已選課程的行事曆檔。"""
+    user = require_student(request)
     with get_conn() as conn, conn.cursor() as cur:
-        course = fetch_course(cur, course_id)
-        if not can_edit(user, course):
-            raise HTTPException(403, "權限不足：只能查看自己課程的選課名單")
-        cur.execute("SELECT capacity FROM rooms WHERE id = %s", (course["assigned_room_id"],))
-        room = cur.fetchone()
-        cur.execute(
-            """SELECT e.student_id, u.name, e.created_at
-               FROM course_enrollments e JOIN users u ON u.id = e.student_id
-               WHERE e.course_id = %s
-               ORDER BY e.created_at, e.id""",
-            (course_id,),
-        )
-        students = cur.fetchall()
-    return {
-        "course_id": course_id,
-        "course_name": course["course_name"],
-        "room_capacity": room["capacity"] if room else None,
-        "enrolled_count": len(students),
-        "students": students,
-    }
+        mine = my_enrolled_rows(cur, user["id"])
+    if not mine:
+        raise HTTPException(404, "你還沒有選課，沒有課表可以匯出")
+    return Response(
+        content=build_ics(mine, datetime.now(timezone.utc)),
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="my-timetable.ics"'},
+    )
