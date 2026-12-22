@@ -11,6 +11,8 @@
 - 不開放借用（rooms.bookable = FALSE）或隱藏（rooms.hidden）的空間不能申請
 - 器材有庫存總量（equipment 表，管理員可調整）；申請與核准時都會檢查該時段剩餘數量
   已核准／借出中的借用才會佔用庫存，借出後逾時未歸還的器材也算在外借中；待審核只做提示
+- 逾時未還：借出中，且超過結束時間 15 分鐘（寬限時間）。逾時者歸還前不能送出新的申請，
+  已核准的其他借用不受影響；借出與歸還時間會記錄下來，歸還後仍查得到是否逾時
 
 規則
 - 借用日期不能早於今天，最遠可預約 180 天後；時段限 08:00–22:00，且結束時間要晚於開始時間
@@ -49,6 +51,7 @@ templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 TW_TZ = timezone(timedelta(hours=8))
 OPEN_TIME, CLOSE_TIME = time(8, 0), time(22, 0)
 MAX_DAYS_AHEAD = 180
+OVERDUE_GRACE_MIN = 15                       # 逾時寬限：結束後幾分鐘內歸還不算逾時
 KEY_ITEM = "鑰匙"                              # 教室鑰匙：跟著教室借，不算庫存
 DEFAULT_EQUIPMENT = [("投影筆", 5), ("筆電", 10), ("麥克風", 4), ("HDMI 轉接頭", 6), ("延長線", 6)]
 MAX_QTY = 20                                 # 單筆申請同一器材最多借幾個
@@ -69,6 +72,9 @@ ALTER TABLE booking_items ADD COLUMN IF NOT EXISTS quantity INT NOT NULL DEFAULT
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_reason       TEXT;
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_requested_at TIMESTAMPTZ;
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_reply        TEXT;
+-- 實際借出、歸還的時間（這個功能上線前的舊紀錄為 NULL）
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS borrowed_at         TIMESTAMPTZ;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS returned_at         TIMESTAMPTZ;
 """
 
 
@@ -152,6 +158,59 @@ def lock_room(cur, room_id: Optional[int]):
 
 def hm(t: time) -> str:
     return t.strftime("%H:%M")
+
+
+# ---------------------------------------------------------------------------
+# 逾時未還
+# ---------------------------------------------------------------------------
+def late_minutes(b: dict, now: datetime) -> int:
+    """逾時幾分鐘（從結束時間起算）；沒有逾時、還在寬限時間內、或沒有歸還時間的舊紀錄都回傳 0。"""
+    if b["status"] == "borrowed":
+        until = now
+    elif b["status"] == "returned" and b.get("returned_at"):
+        until = b["returned_at"]
+    else:
+        return 0
+    end = datetime.combine(b["booking_date"], b["end_time"], tzinfo=TW_TZ)
+    minutes = int((until - end).total_seconds() // 60)
+    return minutes if minutes > OVERDUE_GRACE_MIN else 0
+
+
+def late_text(minutes: int) -> str:
+    if minutes < 60:
+        return f"{minutes} 分鐘"
+    if minutes < 24 * 60:
+        return f"{minutes // 60} 小時"
+    return f"{minutes // (24 * 60)} 天"
+
+
+def find_overdue(cur, user_id: Optional[int] = None) -> list:
+    """目前逾時未還的借用，逾時最久的在前面；給 user_id 就只查那個人的。"""
+    cur.execute(
+        """SELECT b.id, b.status, b.booking_date, b.end_time, COALESCE(r.room_code, '僅借物品') AS room_code
+           FROM bookings b LEFT JOIN rooms r ON r.id = b.room_id
+           WHERE b.status = 'borrowed' AND (%(uid)s::INT IS NULL OR b.user_id = %(uid)s)
+           ORDER BY b.booking_date, b.end_time, b.id""",
+        {"uid": user_id},
+    )
+    now = datetime.now(TW_TZ)
+    out = []
+    for b in cur.fetchall():
+        minutes = late_minutes(b, now)
+        if minutes:
+            out.append({"id": b["id"], "room_code": b["room_code"], "booking_date": b["booking_date"],
+                        "end_time": hm(b["end_time"]), "late_text": late_text(minutes)})
+    return out
+
+
+def check_no_overdue(cur, user_id: int):
+    """有逾時未還的借用時，不能再送出新的申請。"""
+    late = find_overdue(cur, user_id)
+    if late:
+        b = late[0]
+        raise HTTPException(
+            409, f"你有 {len(late)} 筆逾時未還的借用（#{b['id']} {b['room_code']}，{b['booking_date']} {b['end_time']} 到期），"
+                 "請先歸還，管理員確認後就能再申請")
 
 
 # ---------------------------------------------------------------------------
@@ -398,6 +457,7 @@ def create_booking(data: BookingIn, request: Request):
         raise HTTPException(400, "僅借用物品時，請至少勾選一項器材")
 
     with get_conn() as conn, conn.cursor() as cur:
+        check_no_overdue(cur, user["id"])
         items = normalize_items(cur, data.items, data.quantities, not is_item_only)
         room_id = None
         if not is_item_only:
@@ -449,6 +509,11 @@ def list_bookings(request: Request):
             {"uid": user["id"]},
         )
         bookings = list(cur.fetchall())
+        now = datetime.now(TW_TZ)
+        for b in bookings:
+            minutes = late_minutes(b, now)
+            b["overdue"] = bool(minutes) and b["status"] == "borrowed"    # 現在逾時未還
+            b["late_text"] = late_text(minutes) if minutes else None       # 已歸還的也會顯示當時逾時多久
 
         courses = []
         if admin and courses_ready(cur):
@@ -472,6 +537,19 @@ def list_bookings(request: Request):
                     "status": "course", "source": "course", "title": c["course_name"], "review_comment": None,
                 })
         return bookings + courses
+
+
+@router.get("/api/bookings/pending-count")
+def booking_pending_count(request: Request):
+    """導覽列提示用：管理員目前要處理幾筆（待審核申請＋已核准後的取消申請）。"""
+    require_admin(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT COUNT(*) FILTER (WHERE status = 'pending')::INT AS pending,
+                      COUNT(*) FILTER (WHERE status = 'approved' AND cancel_requested_at IS NOT NULL)::INT AS cancel_requests
+               FROM bookings"""
+        )
+        return cur.fetchone()
 
 
 @router.post("/api/bookings/{booking_id}/cancel")
@@ -611,7 +689,10 @@ def handover(booking_id: int, action: str, request: Request):
         if action == "return" and row["status"] != "borrowed":
             raise HTTPException(400, "僅借出中的預約可確認歸還（狀態可能已被更新，請重新整理）")
         status = "borrowed" if action == "borrow" else "returned"
-        cur.execute("UPDATE bookings SET status = %s WHERE id = %s", (status, booking_id))
+        if action == "borrow":
+            cur.execute("UPDATE bookings SET status = %s, borrowed_at = now() WHERE id = %s", (status, booking_id))
+        else:
+            cur.execute("UPDATE bookings SET status = %s, returned_at = now() WHERE id = %s", (status, booking_id))
         return {"id": booking_id, "status": status}
 
 

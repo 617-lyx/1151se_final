@@ -9,7 +9,7 @@
     <div class="links">
       <a href="/" class="{{ 'active' if path == '/' else '' }}">首頁</a>
       <a href="/spaces" class="{{ 'active' if path.startswith('/spaces') else '' }}">空間查詢</a>
-      <a href="/booking" class="{{ 'active' if path.startswith('/booking') else '' }}">預約借用</a>
+      <a href="/booking" class="{{ 'active' if path.startswith('/booking') else '' }}">預約借用{% if user and user.role == 'admin' %}<span class="dot" data-booking-badge hidden></span>{% endif %}</a>
       <a href="/schedule" class="{{ 'active' if path.startswith('/schedule') else '' }}">志願排課</a>
       {% if user and user.role == 'admin' %}
       <a href="/admin/users" class="{{ 'active' if path.startswith('/admin') else '' }}">帳號審核<span class="dot" data-pending-badge hidden></span></a>
@@ -40,7 +40,31 @@
   </div>
 </nav>
 {% if user and user.role == 'admin' %}
+<style>
+  /* 手機版選單收起來時，在選單按鈕上顯示紅點，提醒有待審核的借用 */
+  .app-nav .links a .dot[hidden] { display: none; }   /* 沒有待審核時不留空框 */
+  .nav-toggle.has-todo { position: relative; }
+  .nav-toggle.has-todo::after { content: ""; position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%; background: #b3261e; }
+</style>
 <script>
+  // 管理員：「預約借用」旁顯示要審核的筆數（待審核申請＋取消申請）；借用頁操作後會直接呼叫這個函式更新
+  window.setBookingBadge = (pending, cancels) => {
+    const n = pending + cancels;
+    document.querySelectorAll("[data-booking-badge]").forEach(el => {
+      el.textContent = n > 99 ? "99+" : n;
+      el.title = [pending ? `${pending} 筆待審核申請` : "", cancels ? `${cancels} 筆取消申請` : ""].filter(Boolean).join("、");
+      el.hidden = !n;
+    });
+    document.querySelectorAll(".nav-toggle").forEach(el => el.classList.toggle("has-todo", n > 0));
+  };
+  // 借用頁本身每分鐘會更新列表並帶動這個數字，所以只在其他頁面查詢
+  if (!location.pathname.startsWith("/booking")) {
+    const loadBookingBadge = () => fetch("/api/bookings/pending-count").then(r => r.ok ? r.json() : null)
+      .then(d => { if (d) setBookingBadge(d.pending, d.cancel_requests); }).catch(() => {});
+    loadBookingBadge();
+    setInterval(() => { if (!document.hidden) loadBookingBadge(); }, 60000);
+  }
+
   // 管理員：導覽列顯示待審核帳號數
   fetch("/api/admin/pending-count").then(r => r.ok ? r.json() : null).then(d => {
     if (!d || !d.count) return;

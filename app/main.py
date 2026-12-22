@@ -160,11 +160,13 @@ def home_summary(request: Request):
                 (spaces_module.now_params()["today"], user["id"]),
             )
             data["mine"] = cur.fetchone()
+            data["mine"]["overdue"] = booking_module.find_overdue(cur, user["id"])
             if user.get("role") == "admin":
                 cur.execute("SELECT count(*) AS n FROM bookings WHERE status = 'pending'")
                 data["pending_bookings"] = cur.fetchone()["n"]
                 cur.execute("SELECT count(*) AS n FROM bookings WHERE status = 'borrowed'")
                 data["borrowed"] = cur.fetchone()["n"]
+                data["overdue"] = len(booking_module.find_overdue(cur))
                 data["pending_accounts"] = auth_module.pending_count()
     return data
 
