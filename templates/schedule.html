@@ -403,6 +403,22 @@
     .btn-ack { background-color: #c0702a; color: #fff; }
     .btn-ack:hover { background-color: #ea580c; }
     .fc .fc-event.ev-changed { outline: 2px dashed #c0702a; outline-offset: -2px; }
+
+    /* 列印課表：平常隱藏，列印時只印這一塊 */
+    #printArea { display: none; }
+    @media print {
+      @page { size: A4 landscape; margin: 10mm; }
+      body.printing-timetable { background: #fff; }
+      body.printing-timetable > *:not(#printArea) { display: none !important; }
+      body.printing-timetable #printArea { display: block; color: #000; }
+      #printArea h1 { font-size: 16pt; margin: 0 0 2mm; }
+      #printArea p { font-size: 9pt; margin: 0 0 3mm; }
+      #printArea table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+      #printArea th, #printArea td { border: 1px solid #555; padding: 1.2mm; font-size: 8.5pt; line-height: 1.3; text-align: center; vertical-align: middle; background: #fff; color: #000; white-space: normal; overflow-wrap: anywhere; }
+      #printArea th:first-child { width: 24mm; }
+      #printArea tr { break-inside: avoid; }
+      #printArea .p-course + .p-course { border-top: 1px dashed #888; margin-top: 1mm; padding-top: 1mm; }
+    }
   </style>
 </head>
 <body class="app">
@@ -501,6 +517,10 @@
             <button type="button" class="btn btn-ghost btn-sm" id="myCalToday">本週</button>
             <button type="button" class="btn btn-ghost btn-sm" id="myCalNext">下一週 ›</button>
             <strong id="myCalTitle" class="cal-title"></strong>
+          </div>
+          <div class="cal-nav">
+            <button type="button" class="btn btn-ghost btn-sm" id="myCalPrint" title="列印目前顯示的這一週，也可以存成 PDF">列印／存成 PDF</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="myCalIcs" title="下載 .ics 檔，可匯入 Google 日曆、Apple 行事曆或 Outlook">匯出行事曆</button>
           </div>
         </div>
         <div class="cal-legend">
@@ -1909,7 +1929,79 @@
       myCalendar.render();
     }
 
+    // ---------------- 我的課表：匯出 ----------------
+    // 列印目前顯示的這一週：排成「節次 × 星期」的表格
+    async function printMyTimetable() {
+      if (!myCalendar) return;
+      const view = myCalendar.view;
+      const params = new URLSearchParams({ start: localDateStr(view.activeStart), end: localDateStr(view.activeEnd) });
+      let events;
+      try {
+        events = await api(`/api/schedule/my-events?${params}`);
+      } catch (err) {
+        UI.toast(err.message, "err");
+        return;
+      }
+      if (!events.length) return UI.toast("這一週沒有課程，請切換到有課的那一週再列印", "warn");
+
+      const hasCourse = (ev, p) => hm(ev.course.start_time) < p.end && p.start < hm(ev.course.end_time);
+      // 固定印 a～i 節與週一到週五；其他節次、週末有課才印
+      const periods = PERIODS.filter(p => "abcdzefghi".includes(p.code) || events.some(ev => hasCourse(ev, p)));
+      const days = [];
+      for (let d = new Date(view.activeStart); d < view.activeEnd; d.setDate(d.getDate() + 1)) {
+        const date = localDateStr(d);
+        if (![0, 6].includes(d.getDay()) || events.some(ev => ev.date === date)) days.push({ date, d: new Date(d) });
+      }
+      const cell = (day, p) => events.filter(ev => ev.date === day.date && hasCourse(ev, p)).map(ev => `
+        <div class="p-course"><strong>${escapeHtml(ev.course.course_name)}</strong><br>
+          ${escapeHtml(ev.course.status === "assigned" ? ev.course.assigned_room_code : "教室待排定")}・${escapeHtml(ev.course.teacher_name)}</div>`).join("");
+
+      let area = $("printArea");
+      if (!area) {
+        area = document.createElement("div");
+        area.id = "printArea";
+        document.body.appendChild(area);
+      }
+      area.innerHTML = `
+        <h1>我的課表</h1>
+        <p>${escapeHtml(ME.name)}　${escapeHtml($("myCalTitle").textContent)}</p>
+        <table>
+          <thead><tr><th>節次</th>${days.map(x => `<th>${x.d.getMonth() + 1}/${x.d.getDate()}（${WEEKDAYS[x.d.getDay()]}）</th>`).join("")}</tr></thead>
+          <tbody>${periods.map(p => `<tr><th>${p.code}<br>${p.start}–${p.end}</th>${days.map(x => `<td>${cell(x, p)}</td>`).join("")}</tr>`).join("")}</tbody>
+        </table>`;
+      document.body.classList.add("printing-timetable");
+      window.addEventListener("afterprint", () => document.body.classList.remove("printing-timetable"), { once: true });
+      window.print();
+    }
+
+    async function downloadMyIcs() {
+      const btn = $("myCalIcs");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/schedule/my-calendar.ics");
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(res.status === 401 ? "登入已失效，請回首頁重新登入" : (data.detail || "匯出失敗"));
+        }
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "我的課表.ics";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        UI.toast("已下載行事曆檔，可在 Google 日曆的「設定 → 匯入與匯出」匯入");
+      } catch (err) {
+        UI.toast(err.message, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     function setupMyCalendar() {
+      $("myCalPrint").addEventListener("click", printMyTimetable);
+      $("myCalIcs").addEventListener("click", downloadMyIcs);
       $("myCalPrev").addEventListener("click", () => myCalendar && myCalendar.prev());
       $("myCalNext").addEventListener("click", () => myCalendar && myCalendar.next());
       $("myCalToday").addEventListener("click", () => myCalendar && myCalendar.today());

@@ -17,21 +17,21 @@
 - course_departments：開課系所（course_id, department），系所清單見 DEPARTMENTS
 - 只讀取共用的 users / rooms / bookings，不更動其欄位
 
-學生（role == 'user'）可加選／退選已排定教室的課程，並查看自己的週課表；
+學生（role == 'user'）可加選／退選已排定教室的課程，並查看、列印自己的週課表，或匯出行事曆檔（.ics）；
 加選時後端檢查重複、時間衝突（含每週重複）與教室容量
 
 教室是否可用 = 該時段沒有「已排定的其他課程」，也沒有模組二「已核准／借出中」的借用
 """
 import os
 from pathlib import Path
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import List, Optional
 
 import psycopg2
 import psycopg2.errors
 from psycopg2.extras import RealDictCursor
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
@@ -1384,6 +1384,83 @@ def my_calendar_events(request: Request, start: date, end: date):
                 "course": course,
             })
     return events
+
+
+# ---------------------------------------------------------------------------
+# 我的課表匯出：行事曆檔（.ics，可匯入 Google 日曆、Apple 行事曆、Outlook）
+# ---------------------------------------------------------------------------
+ICS_HEADER = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//NCNU 1151se//Schedule//ZH-TW", "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH", "X-WR-CALNAME:我的課表", "X-WR-TIMEZONE:Asia/Taipei",
+    "BEGIN:VTIMEZONE", "TZID:Asia/Taipei", "BEGIN:STANDARD", "DTSTART:19700101T000000",
+    "TZOFFSETFROM:+0800", "TZOFFSETTO:+0800", "TZNAME:CST", "END:STANDARD", "END:VTIMEZONE",
+]
+
+
+def ics_escape(text) -> str:
+    """行事曆檔的特殊字元跳脫；換行一律變成 \\n，使用者輸入的內容不會多出新的欄位。"""
+    s = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def ics_fold(line: str) -> str:
+    """行事曆檔規定每行最多 75 bytes，超過要折行（下一行以空白開頭），且不能切斷中文字。"""
+    parts, cur, size, limit = [], "", 0, 75
+    for ch in line:
+        n = len(ch.encode("utf-8"))
+        if size + n > limit:
+            parts.append(cur)
+            cur, size, limit = "", 0, 74      # 續行開頭的空白也算 1 byte
+        cur += ch
+        size += n
+    parts.append(cur)
+    return "\r\n ".join(parts)
+
+
+def build_ics(courses: list, now: datetime) -> str:
+    """每門課一個事件；每週重複的課程用 RRULE 表示。"""
+    lines = list(ICS_HEADER)
+    stamp = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for c in courses:
+        day = c["course_date"].strftime("%Y%m%d")
+        assigned = c["status"] == "assigned"
+        room = " ".join(x for x in (c["assigned_room_code"], c["assigned_room_name"]) if x) if assigned else "教室待排定"
+        desc = f"授課老師：{c['teacher_name']}\n節次：{time_text(c['start_time'], c['end_time'])}"
+        if c.get("department"):
+            desc += f"\n開課系所：{c['department']}"
+        lines += [
+            "BEGIN:VEVENT",
+            f"UID:course-{c['id']}@1151se-final",
+            f"DTSTAMP:{stamp}",
+            f"DTSTART;TZID=Asia/Taipei:{day}T{c['start_time'].strftime('%H%M%S')}",
+            f"DTEND;TZID=Asia/Taipei:{day}T{c['end_time'].strftime('%H%M%S')}",
+        ]
+        if c["repeat_until"]:
+            weeks = (c["repeat_until"] - c["course_date"]).days // 7 + 1
+            lines.append(f"RRULE:FREQ=WEEKLY;COUNT={weeks}")
+        lines += [
+            f"SUMMARY:{ics_escape(c['course_name'])}",
+            f"LOCATION:{ics_escape(room)}",
+            f"DESCRIPTION:{ics_escape(desc)}",
+            "END:VEVENT",
+        ]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(ics_fold(x) for x in lines) + "\r\n"
+
+
+@router.get("/api/schedule/my-calendar.ics")
+def export_my_calendar(request: Request):
+    """學生下載自己已選課程的行事曆檔。"""
+    user = require_student(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        mine = my_enrolled_rows(cur, user["id"])
+    if not mine:
+        raise HTTPException(404, "你還沒有選課，沒有課表可以匯出")
+    return Response(
+        content=build_ics(mine, datetime.now(timezone.utc)),
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="my-timetable.ics"'},
+    )
 
 
 @router.get("/api/schedule/courses/{course_id}/enrollments")
