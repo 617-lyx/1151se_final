@@ -22,6 +22,10 @@
     .stat:hover { transform: none; box-shadow: var(--shadow); }
     .stat .n { font-size: 1.7rem; font-weight: 700; color: var(--ink); line-height: 1.1; }
     .stat .l { font-size: .85rem; color: var(--muted); margin-top: 2px; }
+    .stat .sub { font-size: .78rem; color: #9a6416; margin-top: 4px; min-height: 1em; }
+    .stat .sub:empty { display: none; }
+    .b-cancelreq { background: #fbefe6; color: #8a4a1c; border: 1px dashed #d9b48f; }
+    .comment.reason { color: #8a4a1c; }
     .stat.warn .n { color: #9a6416; } .stat.info .n { color: #356457; } .stat.danger .n { color: var(--danger); }
     @media (max-width: 700px) { .stats { grid-template-columns: repeat(2, 1fr); } }
 
@@ -47,6 +51,8 @@
     .eq { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #cfc7b4; background: #fbfaf5; cursor: pointer; font-size: .92rem; }
     .eq:has(input:checked) { border-color: var(--brand); background: var(--brand-soft); }
     .eq.out { opacity: .55; cursor: not-allowed; }
+    .eq.locked { cursor: default; }
+    .eq.locked input { opacity: 1; }
     .eq input[type=checkbox] { accent-color: var(--brand); width: 16px; height: 16px; margin: 0; flex: none; }
     .eq .nm { flex: 1; min-width: 0; }
     .eq .nm small { display: block; font-size: .74rem; color: #736e62; }
@@ -92,9 +98,12 @@
     .week-nav .range { font-weight: 700; color: #3a3832; margin-right: auto; }
     .wbtn { padding: 5px 11px; border-radius: 3px; border: 1px solid var(--line); background: #fff; cursor: pointer; font-size: .84rem; font-weight: 700; color: #3a3832; }
     .wbtn:hover { border-color: #a9c2b8; color: var(--brand); }
-    .week-days { display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow-y: auto; }
-    .wday { display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: #fbfaf5; }
-    .wday.today { border-color: #a9c2b8; background: var(--brand-soft); }
+    /* 一週面板跟左邊表單一樣高：七天平均撐滿，不另外出現捲軸或下方留白 */
+    .week-card { display: flex; flex-direction: column; }
+    .week-days { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+    .week-days .loading-block { flex: 1; }
+    .wday { flex: 1; align-items: center; display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: #fbfaf5; }
+    .wday.today { border-color: #1f2622; background: #fff; box-shadow: inset 3px 0 0 #1f2622; }
     .wday.past { opacity: .6; }
     .wday .d { font-weight: 700; font-size: .88rem; color: #3a3832; }
     .wday .d small { display: block; font-weight: 500; color: var(--muted); font-size: .75rem; }
@@ -178,7 +187,7 @@
 
       {% if user.role == 'admin' %}
       <div class="stats" id="stats">
-        <div class="stat warn" data-go="pending"><div class="n" id="sPending">–</div><div class="l">待審核申請</div></div>
+        <div class="stat warn" data-go="pending"><div class="n" id="sPending">–</div><div class="l">待審核申請</div><div class="sub" id="sCancelReq" data-go="cancelreq"></div></div>
         <div class="stat info" data-go="approved"><div class="n" id="sToday">–</div><div class="l">今日待借出</div></div>
         <div class="stat" data-go="borrowed"><div class="n" id="sBorrowed">–</div><div class="l">借出中</div></div>
         <div class="stat danger" data-go="overdue"><div class="n" id="sOverdue">–</div><div class="l">逾時未歸還</div></div>
@@ -244,7 +253,7 @@
           </form>
         </section>
 
-        <section class="card">
+        <section class="card week-card">
           <h2>這間教室的一週狀況</h2>
           <div class="week-nav">
             <span class="range" id="wRange">—</span>
@@ -299,7 +308,7 @@
       course: ["已排課", "b-course"],
     };
     const FILTERS = IS_ADMIN
-      ? [["all", "全部"], ["pending", "待審核"], ["approved", "已核准"], ["borrowed", "借出中"], ["overdue", "逾時未還"], ["returned", "已歸還"], ["rejected", "已退件"], ["cancelled", "已取消"], ["course", "已排課"]]
+      ? [["all", "全部"], ["pending", "待審核"], ["cancelreq", "取消申請"], ["approved", "已核准"], ["borrowed", "借出中"], ["overdue", "逾時未還"], ["returned", "已歸還"], ["rejected", "已退件"], ["cancelled", "已取消"], ["course", "已排課"]]
       : [["active", "進行中"], ["all", "全部"], ["pending", "待審核"], ["approved", "已核准"], ["borrowed", "借出中"], ["returned", "已歸還"], ["rejected", "已退件"], ["cancelled", "已取消"]];
 
     let ALL = [];
@@ -320,6 +329,7 @@
       if (f === "all") return true;
       if (f === "overdue") return isOverdue(b);
       if (f === "active") return ["pending", "approved", "borrowed"].includes(b.status);
+      if (f === "cancelreq") return b.status === "approved" && !!b.cancel_requested_at;
       return b.status === f;
     }
     const badge = (s) => `<span class="badge ${(STATUS[s] || ["", "b-returned"])[1]}">${esc((STATUS[s] || [s])[0])}</span>`;
@@ -336,7 +346,7 @@
       return ALL.filter((b) => {
         if (!matchFilter(b, filter)) return false;
         if (!words.length) return true;
-        const hay = [b.id, b.room_code, b.user_name, b.booking_date, (b.items || []).join(" "), b.title, b.review_comment,
+        const hay = [b.id, b.room_code, b.user_name, b.booking_date, (b.items || []).join(" "), b.title, b.review_comment, b.cancel_reason,
                      (STATUS[b.status] || [""])[0]].join(" ").toLowerCase();
         return words.every((w) => hay.includes(w));
       });
@@ -352,10 +362,18 @@
         else {
           if (IS_ADMIN && b.status === "pending")
             acts += `<button class="act ok" data-act="approve" data-id="${b.id}">核准</button><button class="act no" data-act="reject" data-id="${b.id}">退件</button>`;
-          if (IS_ADMIN && b.status === "approved") acts += `<button class="act lend" data-act="borrow" data-id="${b.id}">註記借出</button>`;
+          const askCancel = b.status === "approved" && !!b.cancel_requested_at;
+          if (IS_ADMIN && askCancel)
+            acts += `<button class="act ok" data-act="cancelok" data-id="${b.id}">同意取消</button><button class="act no" data-act="cancelno" data-id="${b.id}">不同意</button>`;
+          if (IS_ADMIN && b.status === "approved" && !askCancel) acts += `<button class="act lend" data-act="borrow" data-id="${b.id}">註記借出</button>`;
           if (IS_ADMIN && b.status === "borrowed") acts += `<button class="act back" data-act="return" data-id="${b.id}">確認歸還</button>`;
-          if ((b.user_id === ME || IS_ADMIN) && ["pending", "approved"].includes(b.status))
+          if (b.status === "pending" && (b.user_id === ME || IS_ADMIN))
             acts += `<button class="act cancel" data-act="cancel" data-id="${b.id}">取消</button>`;
+          if (b.status === "approved" && !askCancel && IS_ADMIN)
+            acts += `<button class="act cancel" data-act="admincancel" data-id="${b.id}">取消</button>`;
+          if (b.status === "approved" && !IS_ADMIN && b.user_id === ME)
+            acts += askCancel ? `<span class="muted">取消申請審核中</span> <button class="act cancel" data-act="withdraw" data-id="${b.id}">撤回</button>`
+                              : `<button class="act cancel" data-act="cancelreq" data-id="${b.id}">申請取消</button>`;
           if (!acts) acts = b.status === "pending" ? `<span class="muted">等待審核</span>` : `<span class="muted">—</span>`;
         }
         const items = course ? `<span style="color:#6a4a7c;font-weight:700">課程：${esc(b.title || "課程")}</span>`
@@ -367,7 +385,10 @@
           <td data-l="日期時段"><div>${esc(b.booking_date)}</div><div class="muted">${esc(hm(b.start_time))}–${esc(hm(b.end_time))}</div></td>
           <td data-l="物品">${items}</td>
           <td data-l="狀態">${badge(b.status)}${overdue ? '<span class="badge b-overdue">逾時未還</span>' : ""}
-            ${b.review_comment ? `<span class="comment">${esc(b.review_comment)}</span>` : ""}</td>
+            ${b.cancel_requested_at && b.status === "approved" ? '<span class="badge b-cancelreq">取消申請中</span>' : ""}
+            ${b.review_comment ? `<span class="comment">${esc(b.review_comment)}</span>` : ""}
+            ${b.cancel_reason ? `<span class="comment reason">取消原因：${esc(b.cancel_reason)}</span>` : ""}
+            ${b.cancel_reply ? `<span class="comment">管理員回覆：${esc(b.cancel_reply)}</span>` : ""}</td>
           <td data-l="操作" style="white-space:nowrap">${acts}</td>
         </tr>`;
       }).join("") : `<tr><td colspan="7" class="empty">${ALL.length ? "沒有符合條件的紀錄" : (IS_ADMIN ? "目前還沒有任何借用申請" : "你還沒有借用紀錄，從上方開始申請吧！")}</td></tr>`;
@@ -375,6 +396,8 @@
       if (IS_ADMIN) {
         const n = (f) => ALL.filter((b) => matchFilter(b, f)).length;
         $("sPending").textContent = n("pending");
+        const cr = n("cancelreq");
+        $("sCancelReq").textContent = cr ? `另有 ${cr} 筆取消申請` : "";
         $("sToday").textContent = ALL.filter((b) => b.status === "approved" && String(b.booking_date) === TODAY).length;
         $("sBorrowed").textContent = n("borrowed");
         $("sOverdue").textContent = n("overdue");
@@ -401,7 +424,7 @@
       render();
     });
     $("q").addEventListener("input", render);
-    document.querySelectorAll("[data-go]").forEach((s) => s.addEventListener("click", () => { filter = s.dataset.go; render(); }));
+    document.querySelectorAll("[data-go]").forEach((s) => s.addEventListener("click", (e) => { e.stopPropagation(); filter = s.dataset.go; render(); }));
 
     // ------------------------------------------------------------ 管理與取消操作
     $("tbody").addEventListener("click", async (e) => {
@@ -426,6 +449,38 @@
       } else if (act === "cancel") {
         if (!(await UI.confirm({ title: "取消借用", message: `確定要取消 ${label} 嗎？`, okText: "取消借用", cancelText: "保留", danger: true }))) return;
         req = () => UI.api(`/api/bookings/${id}/cancel`, { method: "POST" });
+      } else if (act === "cancelreq") {
+        const reason = await UI.prompt({
+          title: "申請取消借用",
+          message: label + "\n\n這筆借用已經核准，取消需要管理員同意。送出後在管理員處理前，借用仍然有效。",
+          placeholder: "取消原因（必填，管理員會看到）",
+          presets: ["活動取消", "時間更改", "改借其他教室", "人數變動"],
+          okText: "送出取消申請", required: true,
+        });
+        if (reason === null) return;
+        if (reason.trim().length < 2) return UI.toast("請填寫取消原因", "warn");
+        req = () => UI.api(`/api/bookings/${id}/cancel`, { method: "POST", json: { reason } });
+      } else if (act === "withdraw") {
+        if (!(await UI.confirm({ title: "撤回取消申請", message: `${label}\n\n撤回後借用維持已核准。`, okText: "撤回", cancelText: "保留申請" }))) return;
+        req = () => UI.api(`/api/bookings/${id}/cancel-request/withdraw`, { method: "POST" });
+      } else if (act === "cancelok" || act === "cancelno") {
+        const ok = act === "cancelok";
+        const comment = await UI.prompt({
+          title: ok ? "同意取消借用" : "不同意取消",
+          message: `${label}\n\n取消原因：${b ? b.cancel_reason : ""}`,
+          placeholder: ok ? "回覆（選填）" : "說明不同意的原因（必填，申請人會看到）",
+          presets: ok ? [] : ["已無法更改，請依原時段使用", "請先與管理員聯絡"],
+          okText: ok ? "同意取消" : "不同意", danger: ok, required: !ok,
+        });
+        if (comment === null) return;
+        req = () => UI.api(`/api/bookings/${id}/cancel-review`, { method: "POST", json: { approved: ok, comment } });
+      } else if (act === "admincancel") {
+        const reason = await UI.prompt({
+          title: "取消已核准的借用", message: label + "\n\n管理員可以直接取消，原因會顯示給申請人。",
+          placeholder: "取消原因（選填）", okText: "取消借用", cancelText: "保留", danger: true,
+        });
+        if (reason === null) return;
+        req = () => UI.api(`/api/bookings/${id}/cancel`, { method: "POST", json: { reason } });
       } else {
         const lend = act === "borrow";
         if (!(await UI.confirm({ title: lend ? "註記借出" : "確認歸還", message: `${label}\n\n${lend ? "確認已將鑰匙／器材交給借用人？" : "確認已收回鑰匙／器材？"}`, okText: lend ? "已借出" : "已歸還" }))) return;
@@ -434,7 +489,8 @@
       const restore = UI.busy(btn);
       try {
         const r = await req();
-        const msg = { approve: "已核准", reject: "已退件", cancel: "已取消", borrow: "已註記借出", return: "已確認歸還" }[act];
+        const msg = { approve: "已核准", reject: "已退件", cancel: "已取消", admincancel: "已取消", borrow: "已註記借出", return: "已確認歸還",
+                      cancelreq: "已送出取消申請，請等待管理員處理", withdraw: "已撤回取消申請", cancelok: "已同意取消", cancelno: "已回覆不同意取消" }[act];
         UI.toast(r && r.auto_rejected && r.auto_rejected.length
           ? `${msg}，並自動退件 ${r.auto_rejected.length} 筆同時段的申請（#${r.auto_rejected.join("、#")}）` : msg, "ok");
         await Promise.all([loadList(), refreshRoomFn()]);
@@ -491,7 +547,7 @@
 
       async function loadRooms() {
         try {
-          const list = await UI.api("/api/spaces");
+          const list = (await UI.api("/api/spaces")).filter((r) => r.bookable !== false && !r.hidden);   // 不開放借用的空間不列出
           rooms.list = list;
           const groups = {};
           list.forEach((r) => { const k = `${r.building || "其他"} ${r.floor ? (String(r.floor).startsWith("B") ? r.floor : r.floor + "F") : ""}`.trim(); (groups[k] ||= []).push(r); });
@@ -500,6 +556,7 @@
               `<option value="${esc(r.room_code)}">${esc(r.room_code)}｜${esc(r.room_type || r.name)}${r.capacity ? `（${r.capacity} 人）` : ""}</option>`).join("")}</optgroup>`).join("");
           const want = new URLSearchParams(location.search).get("room");
           if (want && list.some((r) => r.room_code === want)) $("roomSelect").value = want;
+          else if (want) UI.toast(`${want} 不開放借用，請選擇其他教室`, "warn");
           else if (list.length) $("roomSelect").value = list[0].room_code;
         } catch (e) {
           $("roomSelect").innerHTML = `<option value="">— 僅借用物品（教室清單載入失敗） —</option>`;
@@ -591,8 +648,9 @@
         const rows = [];
         if (room) {
           const p = PICK["鑰匙"];
-          rows.push(`<label class="eq"><input type="checkbox" name="item" value="鑰匙" ${p.on ? "checked" : ""}>
-            <span class="nm">教室鑰匙<small>隨教室借用</small></span></label>`);
+          p.on = true;
+          rows.push(`<label class="eq locked" title="借教室一定會附鑰匙"><input type="checkbox" name="item" value="鑰匙" checked aria-disabled="true" tabindex="-1" onclick="return false">
+            <span class="nm">教室鑰匙<small>借教室必附，已自動加入</small></span></label>`);
         }
         if (STOCK) {
           $("eqWhen").textContent = `（剩餘數量：${STOCK.start_time}–${STOCK.end_time}）`;

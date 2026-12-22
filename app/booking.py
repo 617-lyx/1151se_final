@@ -7,6 +7,8 @@
 - 申請人本人或管理員可取消尚在待審核／已核准狀態的預約
 - 管理員（session 中 role == 'admin'）可審核（核准／退件）與器材領還（借出／歸還）
 - 核准一筆借用時，同一教室、時間重疊、仍在待審核的其他申請會自動退件並註明原因
+- 「待審核」的申請可以直接取消；「已核准」後要取消，需填寫原因送出取消申請，由管理員同意後才取消
+- 不開放借用（rooms.bookable = FALSE）或隱藏（rooms.hidden）的空間不能申請
 - 器材有庫存總量（equipment 表，管理員可調整）；申請與核准時都會檢查該時段剩餘數量
   已核准／借出中的借用才會佔用庫存，借出後逾時未歸還的器材也算在外借中；待審核只做提示
 
@@ -63,6 +65,10 @@ CREATE TABLE IF NOT EXISTS equipment (
     note       TEXT
 );
 ALTER TABLE booking_items ADD COLUMN IF NOT EXISTS quantity INT NOT NULL DEFAULT 1;
+-- 已核准後要取消：使用者送出取消申請（原因），由管理員同意或不同意
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_reason       TEXT;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_requested_at TIMESTAMPTZ;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancel_reply        TEXT;
 """
 
 
@@ -198,6 +204,8 @@ def normalize_items(cur, names: List[str], qty: Dict[str, int], has_room: bool) 
         if name != KEY_ITEM and n > totals[name]:
             raise HTTPException(400, f"{name} 總共只有 {totals[name]} 個，請減少數量")
         out[name] = n
+    if has_room and KEY_ITEM not in out:
+        out = {KEY_ITEM: 1, **out}        # 借教室一定附鑰匙
     return out
 
 
@@ -233,6 +241,15 @@ class BookingIn(BaseModel):
     end_time: time
     items: List[str] = []
     quantities: Dict[str, int] = {}        # 器材數量，例如 {"筆電": 2}；沒給就是 1
+
+
+class CancelIn(BaseModel):
+    reason: Optional[str] = Field(None, max_length=300)
+
+
+class CancelReviewIn(BaseModel):
+    approved: bool
+    comment: Optional[str] = Field(None, max_length=300)
 
 
 class EquipmentIn(BaseModel):
@@ -384,10 +401,12 @@ def create_booking(data: BookingIn, request: Request):
         items = normalize_items(cur, data.items, data.quantities, not is_item_only)
         room_id = None
         if not is_item_only:
-            cur.execute("SELECT id FROM rooms WHERE room_code = %s", (data.room_code,))
+            cur.execute("SELECT id, bookable, hidden FROM rooms WHERE room_code = %s", (data.room_code,))
             room = cur.fetchone()
-            if not room:
+            if not room or room["hidden"]:
                 raise HTTPException(404, "找不到這間教室，可能已被管理員刪除，請重新整理頁面")
+            if not room["bookable"]:
+                raise HTTPException(400, f"{data.room_code} 不開放借用")
             room_id = room["id"]
             lock_room(cur, room_id)
             check_course_conflict(cur, room_id, data.booking_date, data.start_time, data.end_time)
@@ -456,19 +475,70 @@ def list_bookings(request: Request):
 
 
 @router.post("/api/bookings/{booking_id}/cancel")
-def cancel_booking(booking_id: int, request: Request):
+def cancel_booking(booking_id: int, request: Request, data: Optional[CancelIn] = None):
+    """待審核：直接取消。已核准：一般使用者要填原因送出「取消申請」，等管理員同意；管理員可直接取消。"""
     user = require_login(request)
+    admin = user.get("role") == "admin"
+    reason = ((data.reason if data else None) or "").strip()
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("SELECT user_id, status FROM bookings WHERE id = %s FOR UPDATE", (booking_id,))
+        cur.execute("SELECT user_id, status, cancel_requested_at FROM bookings WHERE id = %s FOR UPDATE", (booking_id,))
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, "找不到該筆預約")
-        if row["user_id"] != user["id"] and user.get("role") != "admin":
+        if row["user_id"] != user["id"] and not admin:
             raise HTTPException(403, "權限不足：只能取消自己的預約")
-        if row["status"] not in ("pending", "approved"):
+        if row["status"] == "pending":
+            cur.execute("UPDATE bookings SET status = 'cancelled' WHERE id = %s", (booking_id,))
+            return {"id": booking_id, "status": "cancelled"}
+        if row["status"] != "approved":
             raise HTTPException(400, "僅「待審核」或「已核准」的預約可以取消（狀態可能已被更新，請重新整理）")
-        cur.execute("UPDATE bookings SET status = 'cancelled' WHERE id = %s", (booking_id,))
-        return {"id": booking_id, "status": "cancelled"}
+        if admin:
+            cur.execute("""UPDATE bookings SET status = 'cancelled', cancel_reason = COALESCE(NULLIF(%s, ''), cancel_reason),
+                                  cancel_requested_at = NULL WHERE id = %s""", (reason, booking_id))
+            return {"id": booking_id, "status": "cancelled"}
+        if row["cancel_requested_at"]:
+            raise HTTPException(409, "已經送出取消申請，請等待管理員處理")
+        if len(reason) < 2:
+            raise HTTPException(400, "已核准的借用要取消，請填寫取消原因")
+        cur.execute("""UPDATE bookings SET cancel_reason = %s, cancel_requested_at = now(), cancel_reply = NULL
+                       WHERE id = %s""", (reason, booking_id))
+        return {"id": booking_id, "status": "approved", "cancel_requested": True}
+
+
+@router.post("/api/bookings/{booking_id}/cancel-request/withdraw")
+def withdraw_cancel_request(booking_id: int, request: Request):
+    """使用者撤回自己的取消申請（借用維持已核准）。"""
+    user = require_login(request)
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("""UPDATE bookings SET cancel_requested_at = NULL, cancel_reason = NULL
+                       WHERE id = %s AND user_id = %s AND status = 'approved' AND cancel_requested_at IS NOT NULL
+                       RETURNING id""", (booking_id, user["id"]))
+        if not cur.fetchone():
+            raise HTTPException(400, "沒有可撤回的取消申請（可能已被管理員處理，請重新整理）")
+        return {"id": booking_id, "status": "approved"}
+
+
+@router.post("/api/bookings/{booking_id}/cancel-review")
+def review_cancel_request(booking_id: int, data: CancelReviewIn, request: Request):
+    """管理員處理取消申請：同意 → 取消；不同意 → 維持已核准並附上說明。"""
+    require_admin(request)
+    comment = (data.comment or "").strip() or None
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT status, cancel_requested_at FROM bookings WHERE id = %s FOR UPDATE", (booking_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(404, "找不到該筆預約")
+        if row["status"] != "approved" or not row["cancel_requested_at"]:
+            raise HTTPException(400, "這筆借用目前沒有待處理的取消申請，請重新整理")
+        if data.approved:
+            cur.execute("""UPDATE bookings SET status = 'cancelled', cancel_requested_at = NULL, cancel_reply = %s
+                           WHERE id = %s""", (comment, booking_id))
+            return {"id": booking_id, "status": "cancelled"}
+        if not comment:
+            raise HTTPException(400, "不同意取消時，請填寫說明讓申請人知道原因")
+        cur.execute("UPDATE bookings SET cancel_requested_at = NULL, cancel_reply = %s WHERE id = %s",
+                    (comment, booking_id))
+        return {"id": booking_id, "status": "approved"}
 
 
 # ---------------------------------------------------------------------------
