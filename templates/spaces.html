@@ -106,6 +106,8 @@
   .slot.borrowed { background: #f7e6e4; color: #7f1d16; }
   .slot.returned { background: #ddd6c6; color: #4f4b43; }
   .slot.course { background: #f1ecf4; color: #58406a; border-left: 3px solid #7a5a8c; }
+  .slot.course.off { background: repeating-linear-gradient(45deg, #f3f1ec 0 6px, #e7e2d6 6px 12px); color: #4f4b43; border-left-color: #736e62; }
+  .tag.off { background: #e7e2d6; color: #4f4b43; font-weight: bold; }
   .tag.course { background: #f1ecf4; color: #58406a; }
   .slot .who { opacity: .8; }
   .day .none { font-size: .75rem; color: #cfc7b4; text-align: center; margin-top: 18px; }
@@ -276,6 +278,7 @@
         <span><i style="background:#f7e6e4"></i>借出中</span>
         <span><i style="background:#ddd6c6"></i>已歸還</span>
         <span><i style="background:#f1ecf4;border-left:3px solid #7a5a8c"></i>課程</span>
+        <span><i style="background:repeating-linear-gradient(45deg,#f3f1ec 0 4px,#cfc7b4 4px 8px)"></i>停課（教室保留）</span>
       </div>
     </div>
     <div class="actions" id="dActions"></div>
@@ -470,6 +473,7 @@ function renderList() {
 
 function statusTag(r) {
   if (r.in_use && r.in_use_kind === "course") return `<span class="tag busy">上課中・${esc(r.course_now || "")}・至 ${hm(r.in_use_until)}</span>`;
+  if (r.in_use && r.in_use_kind === "cancelled") return `<span class="tag off" title="這堂課停課，教室仍保留、不開放借用">停課・${esc(r.course_now || "")}・教室保留至 ${hm(r.in_use_until)}</span>`;
   if (r.in_use) return `<span class="tag busy">借用中・至 ${hm(r.in_use_until)}</span>`;
   if (r.next_start) return `<span class="tag free">空閒・${hm(r.next_start)} 有借用</span>`;
   return '<span class="tag free">目前空閒</span>';
@@ -790,8 +794,8 @@ async function loadWeek() {
           <div class="day-title">週${WEEKDAYS[i]} ${d.getMonth() + 1}/${d.getDate()}${key === data.today ? '<span class="today-mark">今天</span>' : ""}</div>
           ${list.length ? list.map(b =>
             b.status === "course" ? `
-            <div class="slot course" title="${esc(b.course_name)}（${esc(b.user_name || "")}）">
-              <b>${hm(b.start_time)}–${hm(b.end_time)}</b><br>${esc(b.course_name)}
+            <div class="slot course ${b.cancelled ? "off" : ""}" title="${b.cancelled ? "這堂課停課，教室仍保留、不開放借用" : `${esc(b.course_name)}（${esc(b.user_name || "")}）`}">
+              <b>${hm(b.start_time)}–${hm(b.end_time)}</b>${b.cancelled ? " <b>停課</b>" : ""}<br>${esc(b.course_name)}
               ${b.user_name ? `<span class="who">・${esc(b.user_name)}</span>` : ""}
             </div>` : `
             <div class="slot ${esc(b.status)}" title="${esc((b.items || []).join("、"))}">

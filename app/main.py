@@ -167,17 +167,23 @@ def home_summary(request: Request):
                 cur.execute("SELECT count(*) AS n FROM bookings WHERE status = 'borrowed'")
                 data["borrowed"] = cur.fetchone()["n"]
                 data["overdue"] = len(booking_module.find_overdue(cur))
-                data["pending_accounts"] = auth_module.pending_count()
+        if user.get("role") == "admin":
+            data["pending_accounts"] = auth_module.pending_count()      # 等上面的連線還回來再查，不必多開一條
     return data
 
 
 # 註冊、登入、登出、帳號審核：見 app/auth.py（三個模組共用）
 try:
-    from app import auth as auth_module
+    from app import auth as auth_module, db as db_module
 except ImportError:
-    import auth as auth_module
+    import auth as auth_module, db as db_module
 
 app.include_router(auth_module.router)
+
+
+@app.on_event("shutdown")
+def close_db():
+    db_module.close_idle()
 
 
 @app.on_event("startup")

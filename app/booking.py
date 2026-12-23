@@ -18,29 +18,31 @@
 - 借用日期不能早於今天，最遠可預約 180 天後；時段限 08:00–22:00，且結束時間要晚於開始時間
 - 一般使用者只看得到自己的借用紀錄；管理員看得到全部
 - 「檢查 → 寫入」以 PostgreSQL advisory lock 包住，同一教室的申請／核准會依序處理，避免同時送出造成重複預約
+- 核准時先取得模組三排定教室用的鎖，避免「排課」和「核准借用」同時進行，把同一間教室給了兩邊
 """
-import os
 import re
-from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-import psycopg2
-from psycopg2.extras import RealDictCursor
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-# 匯入模組三的課程衝突檢查函式（支援不同啟動目錄）
 try:
-    from app.schedule import find_course_conflicts
+    from app.db import get_conn
+except ImportError:
+    from db import get_conn
+
+# 匯入模組三的課程衝突檢查函式與排課的鎖（支援不同啟動目錄）
+try:
+    from app.schedule import ASSIGN_LOCK_KEY, find_course_conflicts
 except ImportError:
     try:
-        from schedule import find_course_conflicts
+        from schedule import ASSIGN_LOCK_KEY, find_course_conflicts
     except ImportError:
-        find_course_conflicts = None
+        ASSIGN_LOCK_KEY = find_course_conflicts = None
 
 router = APIRouter()
 
@@ -89,17 +91,6 @@ def ensure_schema():
                             (name, total, i))
 
 
-@contextmanager
-def get_conn():
-    """區塊正常結束就 commit、發生例外就 rollback，最後一定關閉連線。"""
-    conn = psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
-    try:
-        with conn:
-            yield conn
-    finally:
-        conn.close()
-
-
 def today_tw() -> date:
     return datetime.now(TW_TZ).date()
 
@@ -128,7 +119,7 @@ def check_course_conflict(cur, room_id: int, booking_date: date, start_time: tim
     只有模組三的資料表還沒建立時才略過；其他查詢錯誤一律擋下，不會默默放行。"""
     if not find_course_conflicts or not courses_ready(cur):
         return
-    conflicts = find_course_conflicts(room_id, booking_date, start_time, end_time)
+    conflicts = find_course_conflicts(room_id, booking_date, start_time, end_time, cur=cur)
     if conflicts:
         c = conflicts[0]
         raise HTTPException(
@@ -349,12 +340,14 @@ def get_rooms():
 
 
 def expand_courses(cur, room_code: str, start: date, end: date) -> list:
-    """某教室在 start～end 之間「已排定」的課程，每週重複的課會展開成每一次上課。"""
+    """某教室在 start～end 之間「已排定」的課程，每週重複的課會展開成每一次上課。
+    單次停課的那一次 cancelled = True（教室仍保留，不能借用）。"""
     if not courses_ready(cur):
         return []
     cur.execute(
         """SELECT c.course_name, c.course_date, c.repeat_weekly, c.repeat_until,
-                  c.start_time, c.end_time, u.name AS teacher_name
+                  c.start_time, c.end_time, u.name AS teacher_name,
+                  ARRAY(SELECT x.class_date FROM course_cancellations x WHERE x.course_id = c.id) AS off_dates
            FROM courses c
            JOIN rooms r ON c.assigned_room_id = r.id
            JOIN users u ON c.teacher_id = u.id
@@ -373,6 +366,7 @@ def expand_courses(cur, room_code: str, start: date, end: date) -> list:
                 out.append({
                     "booking_date": d, "start_time": c["start_time"], "end_time": c["end_time"],
                     "user_name": c["teacher_name"], "status": "course", "source": "course", "title": c["course_name"],
+                    "cancelled": d in c["off_dates"],
                 })
             if not c["repeat_weekly"]:
                 break
@@ -427,7 +421,8 @@ def availability(room_code: str, booking_date: date, request: Request):
         courses = expand_courses(cur, room_code, booking_date, booking_date)
     busy = [{"start": hm(r["start_time"]), "end": hm(r["end_time"]), "kind": "booking",
              "mine": r["user_id"] == user["id"]} for r in rows if r["status"] in ACTIVE]
-    busy += [{"start": hm(c["start_time"]), "end": hm(c["end_time"]), "kind": "course", "title": c["title"]}
+    busy += [{"start": hm(c["start_time"]), "end": hm(c["end_time"]), "kind": "course", "title": c["title"],
+              "cancelled": c["cancelled"]}
              for c in courses]
     pending = [{"start": hm(r["start_time"]), "end": hm(r["end_time"]), "mine": r["user_id"] == user["id"]}
                for r in rows if r["status"] == "pending"]
@@ -631,6 +626,9 @@ def review_booking(booking_id: int, data: ReviewIn, request: Request):
         first = cur.fetchone()
         if not first:
             raise HTTPException(404, "找不到該筆預約")
+        if data.approved and first["room_id"] is not None and ASSIGN_LOCK_KEY:
+            # 和模組三排定教室依序處理；一定要在 lock_room 之前取得，順序固定才不會互相等待
+            cur.execute("SELECT pg_advisory_xact_lock(%s)", (ASSIGN_LOCK_KEY,))
         lock_room(cur, first["room_id"])        # 同一教室的核准依序處理
         cur.execute(
             "SELECT room_id, booking_date, start_time, end_time, status FROM bookings WHERE id = %s FOR UPDATE",

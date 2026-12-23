@@ -25,18 +25,20 @@
 
 教室是否可用 = 該時段沒有「已排定的其他課程」，也沒有模組二「已核准／借出中」的借用
 """
-import os
 from pathlib import Path
 from datetime import date, datetime, time, timedelta, timezone
 from typing import List, Optional
 
-import psycopg2
 import psycopg2.errors
-from psycopg2.extras import RealDictCursor
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+
+try:
+    from app.db import get_conn
+except ImportError:
+    from db import get_conn
 
 router = APIRouter()
 
@@ -62,12 +64,8 @@ DAY_START = PERIODS[0][1]      # 06:10，可排課時間範圍（與週日曆顯
 DAY_END = PERIODS[-1][2]       # 22:20
 MAX_REPEAT_DAYS = 366          # 每週重複課程最長期間
 MAX_SEAT_LIMIT = 999           # 老師可設定的選課人數上限最大值
-ASSIGN_LOCK_KEY = 30001        # 排定教室時使用的 advisory lock，避免同時排定造成重複佔用
+ASSIGN_LOCK_KEY = 30001        # 排定教室時使用的 advisory lock，避免同時排定造成重複佔用（模組二核准借用也用這個鎖）
 ENROLL_LOCK_KEY = 30002        # 加選時以 (ENROLL_LOCK_KEY, student_id) 上鎖，同一位學生的加選依序處理
-
-
-def get_conn():
-    return psycopg2.connect(os.getenv("DATABASE_URL"), cursor_factory=RealDictCursor)
 
 
 def require_login(request: Request):
@@ -464,7 +462,7 @@ def conflict_index(conflicts: dict) -> dict:
 
 
 def find_course_conflicts(room_id: int, date_: date, start_time: time, end_time: time,
-                          exclude_course_id: Optional[int] = None) -> list:
+                          exclude_course_id: Optional[int] = None, cur=None) -> list:
     """
     回傳在指定教室、指定日期與時段「已排定」的課程（含每週重複課程在該日的那一次）。
 
@@ -473,25 +471,28 @@ def find_course_conflicts(room_id: int, date_: date, start_time: time, end_time:
         from app.schedule import find_course_conflicts
         if find_course_conflicts(room_id, booking_date, start_time, end_time):
             raise HTTPException(409, "該時段已排定課程")
+    呼叫的地方已經有 cursor 時傳入 cur，直接在同一個交易裡查詢，不另外開連線。
     """
+    if cur is None:
+        with get_conn() as conn, conn.cursor() as own:
+            return find_course_conflicts(room_id, date_, start_time, end_time, exclude_course_id, own)
     slot = make_slot(date_, None, start_time, end_time)
     params = dict(slot, room_id=room_id, exclude=exclude_course_id or 0)
-    with get_conn() as conn, conn.cursor() as cur:
-        cur.execute(
-            f"""
-            SELECT c.id, c.course_name, c.course_date, c.repeat_weekly, c.repeat_until,
-                   c.start_time, c.end_time, c.teacher_id, u.name AS teacher_name
-            FROM courses c
-            JOIN users u ON u.id = c.teacher_id
-            WHERE c.status = 'assigned'
-              AND c.assigned_room_id = %(room_id)s
-              AND c.id <> %(exclude)s
-              AND {COURSE_OVERLAP_SQL}
-            ORDER BY c.start_time
-            """,
-            params,
-        )
-        return cur.fetchall()
+    cur.execute(
+        f"""
+        SELECT c.id, c.course_name, c.course_date, c.repeat_weekly, c.repeat_until,
+               c.start_time, c.end_time, c.teacher_id, u.name AS teacher_name
+        FROM courses c
+        JOIN users u ON u.id = c.teacher_id
+        WHERE c.status = 'assigned'
+          AND c.assigned_room_id = %(room_id)s
+          AND c.id <> %(exclude)s
+          AND {COURSE_OVERLAP_SQL}
+        ORDER BY c.start_time
+        """,
+        params,
+    )
+    return cur.fetchall()
 
 
 # ---------------------------------------------------------------------------
