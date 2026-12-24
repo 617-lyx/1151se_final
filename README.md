@@ -10,7 +10,7 @@
 | 共用：帳號註冊、審核、登入、登出 | `/login`、`/register`、`/account`、`/admin/users` | `app/auth.py` | 盧德展 |
 | 模組一：管院空間查詢 | `/spaces` | `app/spaces.py`、`templates/spaces.html` | 盧德展 |
 | 模組二：空間／物品預約借用 | `/booking` | `app/booking.py`、`templates/booking.html` | 陳芃叡 |
-| 模組三：志願排課與選課 | `/schedule` | `app/schedule.py`、`templates/schedule.html` | （模組三負責人） |
+| 模組三：志願排課與選課 | `/schedule` | `app/schedule.py`、`templates/schedule.html` | 劉宜欣 |
 
 - **模組一**：免登入查詢空間（大樓／樓層／類型／人數／關鍵字篩選）、管院官方樓層平面圖、360 全景照片、即時顯示「上課中／借用中／空閒」與每週課表＋借用；管理員可新增、修改、刪除空間並在平面圖上標示位置。
 - **共用帳號**：註冊（學生／教師）→ 管理員審核 → 登入；管理員可改身分、重設密碼、停用帳號。密碼以 PBKDF2-SHA256 加鹽雜湊儲存。
