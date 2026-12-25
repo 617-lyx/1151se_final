@@ -105,7 +105,7 @@ python3 -m pip install -r requirements.txt
 
 | 變數 | 說明 |
 |---|---|
-| `DATABASE_URL` | PostgreSQL 連線字串。組內共用的 Neon 連線字串不放在 repo 中，評分用的設定已另外提供給助教；也可以依下方「資料庫設定」使用自己的資料庫 |
+| `DATABASE_URL` | PostgreSQL 連線字串。組內共用的 Neon 連線字串含密碼，不放在 repo 中；也可以依下方「資料庫設定」使用自己的資料庫 |
 | `SESSION_SECRET_KEY` | Session 金鑰，組員要用同一組。產生方式：`py -c "import secrets; print(secrets.token_hex(32))"`。沒設定也能啟動，但伺服器重開後大家要重新登入 |
 | `DEFAULT_ADMIN_PASSWORD` | 選填。資料庫第一次建立 `admin` 帳號時使用的密碼；不填會隨機產生並印在終端機 |
 
